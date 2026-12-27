@@ -1,0 +1,327 @@
+extends Node
+## Player progress, saved on this device (autoload "Profile"): name, avatar, level and XP,
+## coins, stats, owned / equipped items, daily rewards and settings.
+## Rules and numbers live here as plain functions so tests can check them without a UI.
+## Times are unix seconds; "day" = local calendar day. Functions that depend on time take `now`.
+
+signal changed
+
+const SAVE_PATH := "user://profile.cfg"
+const START_COINS := 500
+const AVATARS := 4
+
+## Online quick-match arenas. Pot = 4 entry fees, paid out 60 / 30 / 10 % to 1st / 2nd / 3rd.
+const ARENAS: Array[Dictionary] = [
+	{"name": "Village Courtyard", "level": 1, "fee": 50, "felt": "#8e1f1a", "room": "#b98a5e"},
+	{"name": "Town Chaupal", "level": 3, "fee": 200, "felt": "#1f5a8e", "room": "#a8b0a0"},
+	{"name": "Temple Mandapam", "level": 6, "fee": 1000, "felt": "#7a5a12", "room": "#d6b77a"},
+	{"name": "Haveli Hall", "level": 10, "fee": 5000, "felt": "#1d6b4a", "room": "#c78f7a"},
+	{"name": "Royal Durbar", "level": 15, "fee": 25000, "felt": "#5b1f7a", "room": "#e0c27a"},
+]
+const PRIZE_SPLIT: Array[float] = [0.6, 0.3, 0.1]
+
+const XP_BY_RANK: Array[int] = [0, 60, 40, 25]   # index = rank; others get XP_OTHER
+const XP_OTHER := 10
+const XP_PER_CAPTURE := 5
+
+const DAILY_COINS: Array[int] = [100, 150, 200, 300, 400, 500, 1000]
+const GIFT_COINS := 100
+const GIFT_SECONDS := 4 * 3600
+const LUCKY_COINS := {1: 25, 2: 50, 3: 100, 4: 200, 8: 500}  # by throw value
+const RESCUE_COINS := 100
+const RESCUE_BELOW := 50
+
+## Collection. kind: pawn / cowrie / cloth. First of each kind is free and owned from the start.
+const ITEMS: Array[Dictionary] = [
+	{"id": "pawn_classic", "kind": "pawn", "name": "Classic", "level": 1, "price": 0},
+	{"id": "pawn_glass", "kind": "pawn", "name": "Glass", "level": 2, "price": 300},
+	{"id": "pawn_brass", "kind": "pawn", "name": "Brass Rim", "level": 5, "price": 1500},
+	{"id": "pawn_marble", "kind": "pawn", "name": "Marble", "level": 8, "price": 4000},
+	{"id": "cowrie_ivory", "kind": "cowrie", "name": "Ivory", "level": 1, "price": 0},
+	{"id": "cowrie_golden", "kind": "cowrie", "name": "Golden", "level": 4, "price": 1000},
+	{"id": "cowrie_rose", "kind": "cowrie", "name": "Rose", "level": 7, "price": 2500},
+	{"id": "cowrie_onyx", "kind": "cowrie", "name": "Onyx", "level": 12, "price": 8000},
+	{"id": "cloth_cream", "kind": "cloth", "name": "Cream", "level": 1, "price": 0},
+	{"id": "cloth_indigo", "kind": "cloth", "name": "Indigo", "level": 3, "price": 800},
+	{"id": "cloth_saffron", "kind": "cloth", "name": "Saffron", "level": 6, "price": 2000},
+	{"id": "cloth_emerald", "kind": "cloth", "name": "Emerald", "level": 9, "price": 5000},
+]
+
+var data := {}
+var save_enabled := true  # tests turn this off
+
+
+func _ready() -> void:
+	for a in OS.get_cmdline_args():
+		if a.contains("tests/"):
+			save_enabled = false  # test runs start fresh and never touch the player's save
+			data = defaults()
+			return
+	load_profile()
+
+
+static func defaults() -> Dictionary:
+	return {
+		"name": "", "avatar": 0, "level": 1, "xp": 0, "coins": START_COINS,
+		"games": 0, "wins": 0, "podiums": 0, "captures": 0, "streak": 0, "best_streak": 0,
+		"best_coins": START_COINS,
+		"owned": ["pawn_classic", "cowrie_ivory", "cloth_cream"],
+		"equipped": {"pawn": "pawn_classic", "cowrie": "cowrie_ivory", "cloth": "cloth_cream"},
+		"daily_day": -1, "daily_streak": 0, "gift_at": 0, "lucky_day": -1, "rescue_day": -1,
+		"arena": 0,
+		"settings": {"graphics": "auto", "sound": true, "music": true, "vibration": true},
+	}
+
+
+func load_profile() -> void:
+	data = defaults()
+	var cf := ConfigFile.new()
+	if cf.load(SAVE_PATH) == OK:
+		var saved: Variant = cf.get_value("profile", "data", {})
+		if saved is Dictionary:
+			for k: String in saved:
+				if data.has(k) and typeof(saved[k]) == typeof(data[k]):
+					data[k] = saved[k]
+	if not data["settings"].has("graphics"):
+		data["settings"] = defaults()["settings"]
+
+
+func save() -> void:
+	changed.emit()
+	if not save_enabled:
+		return
+	var cf := ConfigFile.new()
+	cf.set_value("profile", "data", data)
+	cf.save(SAVE_PATH)
+
+
+# ---------------------------------------------------------------- levels and XP
+
+static func xp_needed(level: int) -> int:
+	return 100 + 50 * (level - 1)
+
+
+## XP for one finished game. practice = vs Computer / Pass & Play (half XP).
+static func game_xp(rank: int, captures: int, practice: bool) -> int:
+	var xp := XP_BY_RANK[rank] if rank >= 1 and rank <= 3 else XP_OTHER
+	xp += XP_PER_CAPTURE * captures
+	return xp / 2 if practice else xp
+
+
+## Adds XP; returns the new levels reached (empty if none).
+func add_xp(amount: int) -> Array[int]:
+	var reached: Array[int] = []
+	data["xp"] += amount
+	while data["xp"] >= xp_needed(data["level"]):
+		data["xp"] -= xp_needed(data["level"])
+		data["level"] += 1
+		reached.append(data["level"])
+	return reached
+
+
+## What becomes available at exactly this level: arena names and item names.
+static func unlocks_at(level: int) -> Array[String]:
+	var out: Array[String] = []
+	for a: Dictionary in ARENAS:
+		if a["level"] == level:
+			out.append("Arena: " + a["name"])
+	for it: Dictionary in ITEMS:
+		if it["level"] == level and it["price"] > 0:
+			out.append("%s %s" % [it["name"], {"pawn": "pawns", "cowrie": "cowries", "cloth": "board cloth"}[it["kind"]]])
+	return out
+
+
+# ---------------------------------------------------------------- arenas and coins
+
+static func prize(arena: int, rank: int) -> int:
+	if rank < 1 or rank > PRIZE_SPLIT.size():
+		return 0
+	return roundi(ARENAS[arena]["fee"] * 4 * PRIZE_SPLIT[rank - 1])
+
+
+func arena_unlocked(arena: int) -> bool:
+	return data["level"] >= ARENAS[arena]["level"]
+
+
+func can_enter(arena: int) -> bool:
+	return arena_unlocked(arena) and data["coins"] >= ARENAS[arena]["fee"]
+
+
+func pay_fee(arena: int) -> bool:
+	if not can_enter(arena):
+		return false
+	add_coins(-ARENAS[arena]["fee"])
+	return true
+
+
+func add_coins(n: int) -> void:
+	data["coins"] = maxi(0, data["coins"] + n)
+	data["best_coins"] = maxi(data["best_coins"], data["coins"])
+	save()
+
+
+## Records a finished game. mode: "arena" (fee paid, prize by rank), "friends" (full XP, no coins),
+## "practice" (vs Computer / Pass & Play: half XP). Returns what was earned, for the results screen.
+func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictionary:
+	var coins := prize(arena, rank) if mode == "arena" else 0
+	var xp := game_xp(rank, captures, mode == "practice")
+	var level_before: int = data["level"]
+	var xp_before: int = data["xp"]
+	data["games"] += 1
+	data["captures"] += captures
+	if rank == 1:
+		data["wins"] += 1
+		data["streak"] += 1
+		data["best_streak"] = maxi(data["best_streak"], data["streak"])
+	else:
+		data["streak"] = 0
+	if rank >= 1 and rank <= 3:
+		data["podiums"] += 1
+	var levels := add_xp(xp)
+	data["coins"] += coins
+	data["best_coins"] = maxi(data["best_coins"], data["coins"])
+	save()
+	var unlocks: Array[String] = []
+	for l in levels:
+		unlocks.append_array(unlocks_at(l))
+	return {"coins": coins, "xp": xp, "levels": levels, "unlocks": unlocks,
+		"level_before": level_before, "xp_before": xp_before}
+
+
+# ---------------------------------------------------------------- rewards
+
+static func day_of(unix: float) -> int:
+	var bias: int = Time.get_time_zone_from_system().get("bias", 0)  # minutes east of UTC
+	return floori((unix + bias * 60) / 86400.0)
+
+
+func now() -> float:
+	return Time.get_unix_time_from_system()
+
+
+## Daily reward: {ready, day (0-6 index of the reward to claim), coins}.
+func daily_status(t: float) -> Dictionary:
+	var today := day_of(t)
+	var last: int = data["daily_day"]
+	var streak: int = data["daily_streak"] if last == today - 1 or last == today else 0
+	var idx := streak % DAILY_COINS.size()
+	if last == today:
+		idx = (streak - 1) % DAILY_COINS.size()
+	return {"ready": last != today, "day": idx, "coins": DAILY_COINS[idx]}
+
+
+func claim_daily(t: float) -> int:
+	var st := daily_status(t)
+	if not st["ready"]:
+		return 0
+	var today := day_of(t)
+	data["daily_streak"] = data["daily_streak"] + 1 if data["daily_day"] == today - 1 else 1
+	data["daily_day"] = today
+	add_coins(st["coins"])
+	return st["coins"]
+
+
+func gift_seconds_left(t: float) -> int:
+	return maxi(0, ceili(data["gift_at"] - t))
+
+
+func claim_gift(t: float) -> int:
+	if gift_seconds_left(t) > 0:
+		return 0
+	data["gift_at"] = t + GIFT_SECONDS
+	add_coins(GIFT_COINS)
+	return GIFT_COINS
+
+
+func lucky_ready(t: float) -> bool:
+	return data["lucky_day"] != day_of(t)
+
+
+## Lucky Throw: call with the throw value (1-4 or 8) once a day.
+func claim_lucky(value: int, t: float) -> int:
+	if not lucky_ready(t):
+		return 0
+	data["lucky_day"] = day_of(t)
+	var c: int = LUCKY_COINS.get(value, 0)
+	add_coins(c)
+	return c
+
+
+## Out of coins and nothing else to claim: a small daily top-up so the player can keep playing.
+func rescue_available(t: float) -> bool:
+	return data["coins"] < RESCUE_BELOW and gift_seconds_left(t) > 0 and data["rescue_day"] != day_of(t)
+
+
+func claim_rescue(t: float) -> int:
+	if not rescue_available(t):
+		return 0
+	data["rescue_day"] = day_of(t)
+	add_coins(RESCUE_COINS)
+	return RESCUE_COINS
+
+
+# ---------------------------------------------------------------- collection
+
+static func item(id: String) -> Dictionary:
+	for it: Dictionary in ITEMS:
+		if it["id"] == id:
+			return it
+	return {}
+
+
+func owns(id: String) -> bool:
+	return data["owned"].has(id)
+
+
+## "" if the item can be bought now, else the reason it cannot.
+func buy_block_reason(id: String) -> String:
+	var it := item(id)
+	if it.is_empty():
+		return "Unknown item"
+	if owns(id):
+		return "Owned"
+	if data["level"] < it["level"]:
+		return "Level %d" % it["level"]
+	if data["coins"] < it["price"]:
+		return "Not enough coins"
+	return ""
+
+
+func buy(id: String) -> bool:
+	if buy_block_reason(id) != "":
+		return false
+	data["owned"].append(id)
+	add_coins(-item(id)["price"])  # saves
+	return true
+
+
+func equip(id: String) -> bool:
+	if not owns(id):
+		return false
+	data["equipped"][item(id)["kind"]] = id
+	save()
+	return true
+
+
+func equipped(kind: String) -> String:
+	return data["equipped"].get(kind, "")
+
+
+# ---------------------------------------------------------------- misc
+
+func set_player_name(n: String) -> void:
+	data["name"] = n.strip_edges().left(16)
+	save()
+
+
+func display_name() -> String:
+	return data["name"] if data["name"] != "" else "Player"
+
+
+func setting(key: String) -> Variant:
+	return data["settings"].get(key)
+
+
+func set_setting(key: String, value: Variant) -> void:
+	data["settings"][key] = value
+	save()

@@ -1,0 +1,362 @@
+# godot --headless --path . --script res://tests/test_runner.gd
+extends SceneTree
+
+var passed := 0
+var failed := 0
+
+const TESTS := [
+	"test_path_shape", "test_path_rotation", "test_safe_squares", "test_throw_values",
+	"test_simple_move_ends_turn", "test_bonus_throw_collects", "test_three_bonus_cancels",
+	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
+	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
+	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
+	"test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop",
+]
+
+
+func test_snapshot_roundtrip() -> bool:
+	var g := new_game([0, 1, 2] as Array[int])
+	g.apply_throw(0)
+	g.apply_throw(2)
+	g.has_captured[1] = true
+	g.lives[2] = 1
+	var bytes := var_to_bytes(g.to_dict())  # what the network does
+	var h := GameState.from_dict(bytes_to_var(bytes))
+	eq(h.to_dict(), g.to_dict(), "snapshot survives encode/decode")
+	eq(h.legal_moves().size(), g.legal_moves().size(), "same legal moves after restore")
+	return true
+
+
+func test_bot_prefers_capture() -> bool:
+	var g := new_game()
+	var target := BoardPath.cell(0, 5)
+	g.pawns[1][0] = BoardPath.path(1).find(target)
+	g.pawns[0][0] = 2
+	g.apply_throw(3)
+	var m := GameBot.choose(g)
+	eq(m["pawn"], 0, "bot picks the capturing pawn")
+	return true
+
+
+func test_bot_full_game() -> bool:
+	var g := new_game()
+	var steps := 0
+	while g.phase != GameState.Phase.GAME_OVER and steps < 20000:
+		steps += 1
+		if g.phase == GameState.Phase.THROW:
+			g.throw_cowries()
+		else:
+			var m := GameBot.choose(g)
+			g.move(m["pawn"], m["roll_index"])
+	eq(g.phase, GameState.Phase.GAME_OVER, "four bots finish a game (%d actions)" % steps)
+	print("  bot game finished in %d actions" % steps)
+	return true
+
+
+func _initialize() -> void:
+	for t: String in TESTS:
+		if call(t) != true:
+			failed += 1
+			push_error("FAIL %s: did not finish (runtime error?)" % t)
+	print("Results: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+
+func fresh_profile() -> Node:
+	var p: Node = load("res://scripts/meta/profile.gd").new()
+	p.save_enabled = false
+	p.data = p.defaults()
+	return p
+
+
+func test_profile_levels() -> bool:
+	var p := fresh_profile()
+	eq(p.xp_needed(1), 100, "level 1 needs 100 xp")
+	eq(p.xp_needed(3), 200, "level 3 needs 200 xp")
+	eq(p.game_xp(1, 2, false), 70, "1st + 2 captures")
+	eq(p.game_xp(4, 0, false), 10, "4th place xp")
+	eq(p.game_xp(1, 0, true), 30, "practice gives half")
+	var reached: Array[int] = p.add_xp(260)
+	eq(reached, [2, 3] as Array[int], "260 xp from level 1 reaches level 3")
+	eq(p.data["xp"], 10, "leftover xp")
+	eq(p.unlocks_at(3).has("Arena: Town Chaupal"), true, "level 3 unlocks Town Chaupal")
+	p.free()
+	return true
+
+
+func test_profile_arena_game() -> bool:
+	var p := fresh_profile()
+	eq(p.prize(0, 1), 120, "village 1st prize")
+	eq(p.prize(0, 3), 20, "village 3rd prize")
+	eq(p.prize(4, 2), 30000, "durbar 2nd prize")
+	eq(p.prize(0, 4), 0, "4th wins nothing")
+	eq(p.can_enter(1), false, "town locked at level 1")
+	eq(p.pay_fee(0), true, "pays village fee")
+	eq(p.data["coins"], 450, "fee taken")
+	var r: Dictionary = p.record_game(1, 1, "arena", 0)
+	eq(r["coins"], 120, "prize paid")
+	eq(p.data["coins"], 570, "coins after win")
+	eq(r["xp"], 65, "xp for win + capture")
+	eq([p.data["wins"], p.data["games"], p.data["streak"]], [1, 1, 1], "stats")
+	p.record_game(4, 0, "practice")
+	eq(p.data["streak"], 0, "streak broken")
+	eq(p.data["coins"], 570, "practice pays no coins")
+	p.data["coins"] = 10
+	eq(p.pay_fee(0), false, "cannot pay without coins")
+	p.free()
+	return true
+
+
+func test_profile_rewards() -> bool:
+	var p := fresh_profile()
+	var day := 86400.0
+	var t0 := 1000.0 * day + 43200.0
+	eq(p.daily_status(t0)["coins"], 100, "first daily is 100")
+	eq(p.claim_daily(t0), 100, "claim day 1")
+	eq(p.claim_daily(t0 + 60), 0, "no second claim the same day")
+	eq(p.claim_daily(t0 + day), 150, "day 2")
+	eq(p.claim_daily(t0 + 3 * day), 100, "missed a day: back to day 1")
+	eq(p.claim_gift(t0), 100, "gift ready at start")
+	eq(p.claim_gift(t0 + 3600), 0, "gift waits 4 hours")
+	eq(p.gift_seconds_left(t0 + 3600), 3 * 3600, "gift timer")
+	eq(p.claim_lucky(8, t0), 500, "lucky ashta")
+	eq(p.claim_lucky(8, t0 + 10), 0, "lucky once a day")
+	p.data["coins"] = 0
+	eq(p.claim_rescue(t0 + 10), 100, "rescue when broke")
+	eq(p.claim_rescue(t0 + 20), 0, "rescue once a day")
+	p.free()
+	return true
+
+
+func test_profile_shop() -> bool:
+	var p := fresh_profile()
+	eq(p.buy_block_reason("pawn_glass"), "Level 2", "level-locked item")
+	p.data["level"] = 2
+	eq(p.buy("pawn_glass"), true, "buy glass pawns")
+	eq(p.data["coins"], 200, "price paid")
+	eq(p.buy("pawn_glass"), false, "cannot buy twice")
+	eq(p.equip("pawn_glass"), true, "equip owned")
+	eq(p.equipped("pawn"), "pawn_glass", "equipped")
+	eq(p.equip("cowrie_onyx"), false, "cannot equip unowned")
+	p.free()
+	return true
+
+
+func eq(actual, expected, label: String) -> void:
+	if actual == expected:
+		passed += 1
+	else:
+		failed += 1
+		push_error("FAIL %s: expected %s, got %s" % [label, expected, actual])
+
+
+func has_event(res: Dictionary, type: String) -> bool:
+	for e in res.get("events", []):
+		if e["type"] == type:
+			return true
+	return false
+
+
+func new_game(seats: Array[int] = [0, 1, 2, 3]) -> GameState:
+	return GameState.new(seats, 1)
+
+
+func test_path_shape() -> bool:
+	var p := BoardPath.path(0)
+	eq(p.size(), 49, "path length")
+	var uniq := {}
+	for c in p:
+		uniq[c] = true
+	eq(uniq.size(), 49, "path visits every cell once")
+	eq(p[0], Vector2i(3, 6), "start")
+	eq(p[23], Vector2i(2, 6), "last outer")
+	eq(p[24], Vector2i(2, 5), "first middle")
+	eq(p[39], Vector2i(3, 5), "last middle")
+	eq(p[40], Vector2i(3, 4), "first inner")
+	eq(p[47], Vector2i(2, 4), "last inner")
+	eq(p[48], Vector2i(3, 3), "centre")
+	var adjacent := true
+	for i in range(1, p.size() - 1):
+		var d: Vector2i = p[i] - p[i - 1]
+		if absi(d.x) + absi(d.y) != 1:
+			adjacent = false
+	eq(adjacent, true, "every ring step is to a neighbouring cell")
+	var last: Vector2i = p[48] - p[47]
+	eq(absi(last.x) == 1 and absi(last.y) == 1, true, "final step into the centre is diagonal (along the centre X)")
+	return true
+
+
+func test_path_rotation() -> bool:
+	eq(BoardPath.cell(1, 0), Vector2i(6, 3), "seat 1 start (right)")
+	eq(BoardPath.cell(2, 0), Vector2i(3, 0), "seat 2 start (top)")
+	eq(BoardPath.cell(3, 0), Vector2i(0, 3), "seat 3 start (left)")
+	eq(BoardPath.cell(1, 48), Vector2i(3, 3), "seat 1 ends in centre")
+	eq(BoardPath.cell(1, 1), Vector2i(6, 2), "seat 1 moves anti-clockwise (up)")
+	return true
+
+
+func test_safe_squares() -> bool:
+	eq(BoardPath.SAFE.size(), 9, "nine safe squares")
+	for s in 4:
+		eq(BoardPath.is_safe(BoardPath.cell(s, 0)), true, "start %d safe" % s)
+	return true
+
+
+func test_throw_values() -> bool:
+	eq(GameRules.throw_value(0), 8, "all down = Ashta 8")
+	eq(GameRules.throw_value(4), 4, "all up = Chamma 4")
+	eq(GameRules.throw_value(2), 2, "two up = 2")
+	eq(GameRules.is_bonus(0), true, "Ashta bonus")
+	eq(GameRules.is_bonus(4), true, "Chamma bonus")
+	eq(GameRules.is_bonus(3), false, "3 no bonus")
+	return true
+
+
+func test_simple_move_ends_turn() -> bool:
+	var g := new_game()
+	g.apply_throw(2)
+	eq(g.phase, GameState.Phase.MOVE, "move phase after 2")
+	var res := g.move(0, 0)
+	eq(res["ok"], true, "move ok")
+	eq(g.pawns[0][0], 2, "pawn advanced")
+	eq(g.current, 1, "turn passes anti-clockwise to seat 1")
+	eq(g.phase, GameState.Phase.THROW, "next player throws")
+	return true
+
+
+func test_bonus_throw_collects() -> bool:
+	var g := new_game()
+	g.apply_throw(0)  # Ashta
+	eq(g.phase, GameState.Phase.THROW, "throw again after Ashta")
+	g.apply_throw(1)
+	eq(g.rolls, [8, 1] as Array[int], "both throws kept")
+	g.move(0, 0)  # spend 8
+	eq(g.current, 0, "still my turn with a throw left")
+	g.move(1, 0)  # spend 1 on another pawn
+	eq(g.current, 1, "turn passes after spending all")
+	return true
+
+
+func test_three_bonus_cancels() -> bool:
+	var g := new_game()
+	g.apply_throw(4)
+	g.apply_throw(0)
+	var res := g.apply_throw(4)
+	eq(has_event(res, "cancelled"), true, "third bonus cancels")
+	eq(g.current, 1, "turn passed")
+	eq(g.pawns[0], [0, 0, 0, 0] as Array[int], "nothing moved")
+	return true
+
+
+func test_capture_gate() -> bool:
+	var g := new_game()
+	g.pawns[0][0] = 22
+	g.phase = GameState.Phase.MOVE
+	g.rolls = [3] as Array[int]
+	eq(g.can_move(0, 0, 3), false, "cannot enter middle ring without a capture")
+	eq(g.can_move(0, 0, 1), true, "can still move within the outer ring")
+	g.has_captured[0] = true
+	eq(g.can_move(0, 0, 3), true, "gate opens after a capture")
+	return true
+
+
+func test_capture() -> bool:
+	var g := new_game()
+	# seat 0 index 4 = (6,5). Put seat 1's pawn on that cell: seat 1 index 22 = rotate? find it.
+	var target := BoardPath.cell(0, 4)
+	var idx1 := BoardPath.path(1).find(target)
+	g.pawns[1][0] = idx1
+	g.pawns[0][0] = 1
+	g.apply_throw(3)
+	var res := g.move(0, 0)
+	eq(res["captured"].size(), 1, "captured one pawn")
+	eq(g.pawns[1][0], 0, "captured pawn back to start")
+	eq(g.has_captured[0], true, "gate opened")
+	eq(g.phase, GameState.Phase.THROW, "capture earns a throw")
+	eq(g.current, 0, "same player throws again")
+	return true
+
+
+func test_no_capture_on_safe() -> bool:
+	var g := new_game()
+	var target := Vector2i(5, 5)  # middle-ring corner (safe)
+	g.has_captured[0] = true
+	g.has_captured[1] = true
+	g.pawns[1][0] = BoardPath.path(1).find(target)
+	g.pawns[0][0] = BoardPath.path(0).find(target) - 2
+	g.apply_throw(2)
+	var res := g.move(0, 0)
+	eq(res["captured"].size(), 0, "no capture on safe square")
+	return true
+
+
+func test_exact_home() -> bool:
+	var g := new_game()
+	g.has_captured[0] = true
+	g.pawns[0][0] = 46
+	eq(g.can_move(0, 0, 3), false, "overshooting the centre is not allowed")
+	eq(g.can_move(0, 0, 2), true, "exact throw reaches the centre")
+	g.apply_throw(2)
+	var res := g.move(0, 0)
+	eq(res["home"], true, "pawn home")
+	eq(g.phase, GameState.Phase.THROW, "reaching home earns a throw")
+	eq(g.current, 0, "same player")
+	return true
+
+
+func test_no_move_skips() -> bool:
+	var g := new_game()
+	for p in 4:
+		g.pawns[0][p] = 22  # gate locked, 3 can't be used
+	var res := g.apply_throw(3)
+	eq(has_event(res, "no_move"), true, "no move event")
+	eq(g.current, 1, "turn skipped")
+	eq(g.lives[0], 3, "no life lost for having no move")
+	return true
+
+
+func test_timeout_lives() -> bool:
+	var g := new_game([0, 2] as Array[int])
+	for i in 2:
+		g.current = 0
+		g.phase = GameState.Phase.THROW
+		g.timeout()
+	eq(g.lives[0], 1, "two lives lost")
+	eq(g.is_out[0], false, "still in")
+	g.current = 0
+	g.phase = GameState.Phase.THROW
+	g.rolls.clear()
+	var res := g.timeout()
+	eq(g.is_out[0], true, "out after three timeouts")
+	eq(g.pawns[0][0], GameState.REMOVED, "pawns removed")
+	eq(has_event(res, "game_over"), true, "only one player left -> game over")
+	eq(g.rank[2], 1, "remaining player ranked")
+	return true
+
+
+func test_finish_and_game_over() -> bool:
+	var g := new_game([0, 1, 2] as Array[int])
+	g.has_captured[0] = true
+	g.pawns[0] = [48, 48, 48, 47] as Array[int]
+	g.apply_throw(1)
+	var res := g.move(3, 0)
+	eq(has_event(res, "finished"), true, "finished event")
+	eq(g.rank[0], 1, "first place")
+	eq(g.current, 1, "turn passes on")
+	eq(g.phase, GameState.Phase.THROW, "game continues for others")
+	# seat 1 throws; then seat 2; seat 0 must be skipped.
+	g.apply_throw(1)
+	g.move(0, 0)
+	eq(g.current, 2, "seat 2")
+	g.apply_throw(1)
+	g.move(0, 0)
+	eq(g.current, 1, "winner is skipped")
+	return true
+
+
+func test_two_players() -> bool:
+	var g := new_game([0, 2] as Array[int])
+	g.apply_throw(1)
+	g.move(0, 0)
+	eq(g.current, 2, "two players sit opposite")
+	return true

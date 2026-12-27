@@ -1,0 +1,35 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Ashta Chamma"
+run/main_scene="res://scenes/boot.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+config/icon="res://icon.png"
+boot_splash/bg_color=Color(0.1, 0.12, 0.38, 1)
+boot_splash/image="res://art/ui/logo.png"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=0
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=1
+textures/vram_compression/import_etc2_astc=true
+
+[autoload]
+
+Net="*res://scripts/net/net.gd"
+Profile="*res://scripts/meta/profile.gd"
+
+[gui]
+
+timers/tooltip_delay_sec.mobile=100000.0

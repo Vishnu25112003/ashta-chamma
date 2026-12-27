@@ -1,0 +1,653 @@
+extends Node
+## Multiplayer (autoload "Net"). One script, three roles:
+## - Internet server (dedicated, no graphics): godot --headless --path . -- --server [--port=9080]
+##   Runs every room for room-code games and quick match.
+## - Wi-Fi host: a player's own app runs the rooms AND plays (peer id 1). Other apps on the
+##   same Wi-Fi find it through a UDP broadcast, so no internet server is involved.
+## - Client: sends intent (throw / move) and plays back the results the server sends.
+## The room logic always runs where the rooms live; clients never decide outcomes.
+
+signal connected_ok
+signal connection_lost(reason: String)
+signal lobby_changed(info: Dictionary)
+signal game_started(snapshot: Dictionary, names: Array, my_seat: int, infos: Array)
+signal chat_received(seat: int, phrase: int)
+signal game_result(result: Dictionary, snapshot: Dictionary)
+signal server_message(text: String)
+signal lan_games_changed(games: Array)
+
+const DEFAULT_PORT := 9080        # game connections (internet server and Wi-Fi host)
+const DISCOVERY_PORT := 9081      # Wi-Fi host announcements
+## Internet server address. Replace with the real address once the server is deployed.
+const ONLINE_SERVER := "ws://127.0.0.1:9080"
+const MAX_NAME := 16
+const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+const BOT_NAMES: Array[String] = ["Ravi (CPU)", "Lakshmi (CPU)", "Arjun (CPU)", "Meena (CPU)"]
+const BOT_THINK := 0.8
+const TIMER_GRACE := 1.5          # network + UI slack before the server's turn timer runs out
+const QUICK_MATCH_WAIT := 30.0    # then empty seats are filled with computer players
+const LAN_TAG := "ASHTA1"
+const ARENA_COUNT := 5            # quick-match arenas (see Profile.ARENAS)
+const CHAT_PHRASES := 8           # quick-chat lines (text lives in the client)
+const CHAT_GAP := 1.5             # seconds between chat lines per player
+const MAX_LEVEL := 999
+
+var is_server := false   # this process runs rooms
+var dedicated := false   # internet server without graphics
+var hosting := false     # Wi-Fi host: runs rooms and plays (peer id 1)
+var is_online := false   # connected to a server, or hosting
+var rooms := {}          # code -> room Dictionary
+var peer_room := {}      # peer id -> room code
+var rng := RandomNumberGenerator.new()
+
+var _broadcaster: PacketPeerUDP
+var _broadcast_wait := 0.0
+var _listener: PacketPeerUDP
+var lan_games := {}      # "ip" -> {name, code, ip, players, seen}
+var my_info := {"level": 1, "avatar": 0}  # shown to other players (set before joining)
+var peer_info := {}      # server: peer id -> {level, avatar}
+var chat_at := {}        # server: peer id -> time of the last chat line
+
+
+func _ready() -> void:
+	rng.randomize()
+	multiplayer.connected_to_server.connect(func() -> void:
+		print("connected_to_server")
+		connected_ok.emit())
+	multiplayer.connection_failed.connect(func() -> void: _drop("Could not reach the game"))
+	multiplayer.server_disconnected.connect(func() -> void: _drop("The game host disconnected"))
+	var args := OS.get_cmdline_user_args()
+	if "--server" in args or OS.has_feature("dedicated_server"):
+		var port := DEFAULT_PORT
+		for a in args:
+			if a.begins_with("--port="):
+				port = int(a.get_slice("=", 1))
+		dedicated = true
+		if _start_rooms_server(port):
+			print("Ashta Chamma server listening on port %d" % port)
+		else:
+			get_tree().quit(1)
+
+
+# ================================================================ client API
+
+func connect_to(url: String) -> void:
+	var peer := WebSocketMultiplayerPeer.new()
+	var err := peer.create_client(url)
+	if err != OK:
+		connection_lost.emit("Could not connect (%s)" % error_string(err))
+		return
+	multiplayer.multiplayer_peer = peer
+	is_online = true
+
+
+func is_connected_to_server() -> bool:
+	return is_online and not hosting and multiplayer.multiplayer_peer != null \
+		and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## Starts a Wi-Fi game on this device. Other players on the same Wi-Fi see it in their list.
+func host_lan(player_name: String) -> bool:
+	leave()
+	if not _start_rooms_server(DEFAULT_PORT):
+		connection_lost.emit("Could not host on this device (port %d busy?)" % DEFAULT_PORT)
+		return false
+	hosting = true
+	is_online = true
+	_broadcaster = PacketPeerUDP.new()
+	_broadcaster.set_broadcast_enabled(true)
+	_broadcaster.set_dest_address("255.255.255.255", DISCOVERY_PORT)
+	_h_info(1, my_info["level"], my_info["avatar"])
+	_h_create(1, player_name, false)
+	return true
+
+
+func leave() -> void:
+	if hosting:
+		_broadcaster = null
+		rooms.clear()
+		peer_room.clear()
+		hosting = false
+		is_server = false
+	elif is_connected_to_server():
+		srv_leave.rpc_id(1)
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	is_online = false
+
+
+func create_room(player_name: String) -> void:
+	_send_info()
+	_send("create_room", [player_name])
+
+
+func join_room(code: String, player_name: String) -> void:
+	_send_info()
+	_send("join_room", [code, player_name])
+
+
+func quick_match(player_name: String, arena := 0) -> void:
+	_send_info()
+	_send("quick_match", [player_name, arena])
+
+
+func send_chat(phrase: int) -> void:
+	_send("chat", [phrase])
+
+
+func _send_info() -> void:
+	_send("info", [int(my_info["level"]), int(my_info["avatar"])])
+
+
+func add_bot() -> void:
+	_send("add_bot")
+
+
+func start_game() -> void:
+	_send("start")
+
+
+func send_throw() -> void:
+	_send("throw")
+
+
+func send_move(pawn: int, roll_index: int) -> void:
+	_send("move", [pawn, roll_index])
+
+
+## Wi-Fi discovery: listen for hosts on the local network.
+func start_lan_search() -> bool:
+	stop_lan_search()
+	_listener = PacketPeerUDP.new()
+	if _listener.bind(DISCOVERY_PORT) != OK:
+		_listener = null
+		return false
+	return true
+
+
+func stop_lan_search() -> void:
+	if _listener:
+		_listener.close()
+	_listener = null
+	lan_games.clear()
+
+
+## Sends a client request to wherever the rooms live (this app when hosting).
+func _send(method: String, args: Array = []) -> void:
+	if hosting:
+		callv("_h_" + method, [1] + args)
+	elif is_connected_to_server():
+		callv("rpc_id", [1, StringName("srv_" + method)] + args)
+
+
+func _drop(reason: String) -> void:
+	if not is_online or hosting:
+		return
+	print("connection lost: ", reason)
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	is_online = false
+	connection_lost.emit(reason)
+
+
+func _process(delta: float) -> void:
+	if _listener:
+		_poll_lan()
+	if _broadcaster:
+		_broadcast_wait -= delta
+		if _broadcast_wait <= 0.0:
+			_broadcast_wait = 1.0
+			_announce()
+	if is_server:
+		_tick_rooms()
+
+
+func _announce() -> void:
+	var room: Dictionary = rooms.get(peer_room.get(1, ""), {})
+	if room.is_empty() or room["state"] != null or room["members"].size() >= 4:
+		return
+	var msg := "%s|%s|%s|%d" % [LAN_TAG, room["code"], room["members"][0]["name"].replace("|", " "), room["members"].size()]
+	_broadcaster.put_packet(msg.to_utf8_buffer())
+
+
+func _poll_lan() -> void:
+	var changed := false
+	while _listener.get_available_packet_count() > 0:
+		var text := _listener.get_packet().get_string_from_utf8()
+		var ip := _listener.get_packet_ip()
+		var parts := text.split("|")
+		if parts.size() != 4 or parts[0] != LAN_TAG or ip.is_empty():
+			continue
+		if not lan_games.has(ip) or lan_games[ip]["players"] != int(parts[3]):
+			changed = true
+		lan_games[ip] = {"ip": ip, "code": parts[1], "name": parts[2], "players": int(parts[3]), "seen": _now()}
+	for ip: String in lan_games.keys():
+		if _now() - lan_games[ip]["seen"] > 3.5:
+			lan_games.erase(ip)
+			changed = true
+	if changed:
+		lan_games_changed.emit(lan_games.values())
+
+
+# ================================================================ server → client
+
+@rpc("authority", "call_remote", "reliable")
+func cl_lobby(info: Dictionary) -> void:
+	lobby_changed.emit(info)
+
+
+@rpc("authority", "call_remote", "reliable")
+func cl_game_started(snapshot: Dictionary, names: Array, my_seat: int, infos: Array) -> void:
+	game_started.emit(snapshot, names, my_seat, infos)
+
+
+@rpc("authority", "call_remote", "reliable")
+func cl_chat(seat: int, phrase: int) -> void:
+	chat_received.emit(seat, phrase)
+
+
+@rpc("authority", "call_remote", "reliable")
+func cl_result(result: Dictionary, snapshot: Dictionary) -> void:
+	game_result.emit(result, snapshot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func cl_message(text: String) -> void:
+	server_message.emit(text)
+
+
+## Sends to one player; the host's own player (peer 1) is called directly.
+func _to(peer: int, method: String, args: Array) -> void:
+	if hosting and peer == 1:
+		callv(method, args)
+	elif multiplayer.get_peers().has(peer):
+		callv("rpc_id", [peer, StringName(method)] + args)
+
+
+# ================================================================ client → server RPCs
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_create_room(player_name: String) -> void:
+	if is_server:
+		_h_create(multiplayer.get_remote_sender_id(), player_name, false)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_join_room(code: String, player_name: String) -> void:
+	if is_server:
+		_h_join_room(multiplayer.get_remote_sender_id(), code, player_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_quick_match(player_name: String, arena: int) -> void:
+	if is_server:
+		_h_quick_match(multiplayer.get_remote_sender_id(), player_name, arena)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_info(level: int, avatar: int) -> void:
+	if is_server:
+		_h_info(multiplayer.get_remote_sender_id(), level, avatar)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_chat(phrase: int) -> void:
+	if is_server:
+		_h_chat(multiplayer.get_remote_sender_id(), phrase)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_add_bot() -> void:
+	if is_server:
+		_h_add_bot(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_leave() -> void:
+	if is_server:
+		_leave(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_start() -> void:
+	if is_server:
+		_h_start(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_throw() -> void:
+	if is_server:
+		_h_throw(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_move(pawn: int, roll_index: int) -> void:
+	if is_server:
+		_h_move(multiplayer.get_remote_sender_id(), pawn, roll_index)
+
+
+# ================================================================ room logic (server / host)
+
+func _start_rooms_server(port: int) -> bool:
+	var peer := WebSocketMultiplayerPeer.new()
+	var err := peer.create_server(port)
+	if err != OK:
+		push_error("Cannot listen on port %d: %s" % [port, error_string(err)])
+		return false
+	multiplayer.multiplayer_peer = peer
+	is_server = true
+	if not multiplayer.peer_disconnected.is_connected(_on_peer_left):
+		multiplayer.peer_connected.connect(func(id: int) -> void: print("peer_connected ", id))
+		multiplayer.peer_disconnected.connect(_on_peer_left)
+	return true
+
+
+func _h_create(pid: int, player_name: String, public: bool, arena := -1) -> Dictionary:
+	_leave(pid)
+	var code := _new_code()
+	var room := {"code": code, "host": -1 if public else pid, "members": [], "state": null,
+		"deadline": INF, "public": public, "auto_start": _now() + QUICK_MATCH_WAIT, "arena": arena}
+	rooms[code] = room
+	_add_member(room, pid, player_name)
+	print("room %s created by %d%s" % [code, pid, " (quick match)" if public else ""])
+	_send_lobby(room)
+	return room
+
+
+func _h_join_room(pid: int, code: String, player_name: String) -> void:
+	code = code.strip_edges().to_upper()
+	var room: Dictionary = rooms.get(code, {})
+	if room.is_empty() or room["public"]:
+		_to(pid, "cl_message", ["Room %s not found" % code])
+		return
+	if room["state"] != null:
+		_to(pid, "cl_message", ["That game has already started"])
+		return
+	if room["members"].size() >= 4:
+		_to(pid, "cl_message", ["Room %s is full" % code])
+		return
+	_leave(pid)
+	_add_member(room, pid, player_name)
+	print("peer %d joined room %s" % [pid, code])
+	_send_lobby(room)
+
+
+## Player info shown to others (level badge, avatar). Clamped: clients can send anything.
+func _h_info(pid: int, level: int, avatar: int) -> void:
+	peer_info[pid] = {"level": clampi(level, 1, MAX_LEVEL), "avatar": clampi(avatar, 0, 3)}
+
+
+## Quick chat: a fixed phrase number only (no free text), at most one line per CHAT_GAP.
+func _h_chat(pid: int, phrase: int) -> void:
+	var room := _room_of(pid)
+	if room.is_empty() or room["state"] == null or phrase < 0 or phrase >= CHAT_PHRASES:
+		return
+	if _now() - float(chat_at.get(pid, -100.0)) < CHAT_GAP:
+		return
+	chat_at[pid] = _now()
+	var seat := -1
+	for m: Dictionary in room["members"]:
+		if m["peer"] == pid and not m["bot"]:
+			seat = m["seat"]
+	if seat < 0:
+		return
+	for m: Dictionary in room["members"]:
+		if not m["bot"]:
+			_to(m["peer"], "cl_chat", [seat, phrase])
+
+
+func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
+	arena = clampi(arena, 0, ARENA_COUNT - 1)
+	for room: Dictionary in rooms.values():
+		if room["public"] and room["state"] == null and room["members"].size() < 4 and room["arena"] == arena:
+			_leave(pid)
+			_add_member(room, pid, player_name)
+			print("peer %d joined quick match %s" % [pid, room["code"]])
+			if room["members"].size() >= 4:
+				_start_room(room)
+			else:
+				_send_lobby(room)
+			return
+	_h_create(pid, player_name, true, arena)
+
+
+func _h_add_bot(pid: int) -> void:
+	var room := _room_of(pid)
+	if room.is_empty() or room["host"] != pid or room["state"] != null or room["members"].size() >= 4:
+		return
+	_add_bot_to(room)
+	_send_lobby(room)
+
+
+func _add_bot_to(room: Dictionary) -> void:
+	var used: Array = room["members"].map(func(m: Dictionary) -> String: return m["name"])
+	var bot_name := "CPU"
+	for n in BOT_NAMES:
+		if not used.has(n):
+			bot_name = n
+			break
+	var taken: Array = room["members"].map(func(m: Dictionary) -> int: return m["avatar"])
+	var av := 0
+	for a in 4:
+		if not taken.has(a):
+			av = a
+			break
+	var lvl := 1 + maxi(0, room["arena"]) * 3 + rng.randi_range(0, 4)  # bots look like arena regulars
+	room["members"].append({"peer": 0, "name": bot_name, "bot": true, "seat": -1, "level": lvl, "avatar": av})
+
+
+func _h_start(pid: int) -> void:
+	var room := _room_of(pid)
+	if room.is_empty() or room["host"] != pid or room["state"] != null:
+		return
+	if room["members"].size() < 2:
+		_to(pid, "cl_message", ["Need at least 2 players (add a computer player)"])
+		return
+	_start_room(room)
+
+
+func _start_room(room: Dictionary) -> void:
+	var members: Array = room["members"]
+	var seats: Array[int] = [0, 2]
+	if members.size() == 3:
+		seats = [0, 1, 2]
+	elif members.size() == 4:
+		seats = [0, 1, 2, 3]
+	var names := ["", "", "", ""]
+	var infos := [{}, {}, {}, {}]
+	for i in members.size():
+		members[i]["seat"] = seats[i]
+		names[seats[i]] = members[i]["name"]
+		infos[seats[i]] = {"level": members[i]["level"], "avatar": members[i]["avatar"], "bot": members[i]["bot"]}
+	var state := GameState.new(seats)
+	room["state"] = state
+	var snap := state.to_dict()
+	for m: Dictionary in members:
+		if not m["bot"]:
+			_to(m["peer"], "cl_game_started", [snap, names, m["seat"], infos])
+	print("room %s started with %d players" % [room["code"], members.size()])
+	_schedule(room, 2.5)
+
+
+func _h_throw(pid: int) -> void:
+	var room := _turn_room(pid)
+	if room.is_empty():
+		return
+	var state: GameState = room["state"]
+	if state.phase == GameState.Phase.THROW:
+		_broadcast(room, state.throw_cowries())
+
+
+func _h_move(pid: int, pawn: int, roll_index: int) -> void:
+	var room := _turn_room(pid)
+	if room.is_empty():
+		return
+	var res := (room["state"] as GameState).move(pawn, roll_index)
+	if not res.get("ok", false):
+		_to(pid, "cl_message", ["That move is not allowed"])
+		return
+	_broadcast(room, res)
+
+
+func _tick_rooms() -> void:
+	var now := _now()
+	for room: Dictionary in rooms.values():
+		var state: GameState = room["state"]
+		if state == null:
+			if room["public"] and now >= room["auto_start"]:
+				while room["members"].size() < 4:
+					_add_bot_to(room)
+				_start_room(room)
+			continue
+		if state.phase == GameState.Phase.GAME_OVER or now < room["deadline"]:
+			continue
+		var m := _member_by_seat(room, state.current)
+		if m["bot"]:
+			if state.phase == GameState.Phase.THROW:
+				_broadcast(room, state.throw_cowries())
+			else:
+				var mv := GameBot.choose(state)
+				_broadcast(room, state.move(mv["pawn"], mv["roll_index"]))
+		else:
+			print("room %s: seat %d timed out" % [room["code"], state.current])
+			_broadcast(room, state.timeout())
+
+
+## Sends a result + fresh snapshot to every human in the room, then restarts the turn timer.
+func _broadcast(room: Dictionary, res: Dictionary) -> void:
+	var snap := (room["state"] as GameState).to_dict()
+	for m: Dictionary in room["members"]:
+		if not m["bot"]:
+			_to(m["peer"], "cl_result", [res, snap])
+	_schedule(room, anim_seconds(res))
+
+
+func _schedule(room: Dictionary, anim: float) -> void:
+	var state: GameState = room["state"]
+	if state.phase == GameState.Phase.GAME_OVER:
+		room["deadline"] = INF
+		return
+	var m := _member_by_seat(room, state.current)
+	var wait := BOT_THINK if m["bot"] else GameRules.TURN_SECONDS + TIMER_GRACE
+	room["deadline"] = _now() + anim + wait
+
+
+## Roughly how long clients spend animating a result (keep in step with main.gd's timings).
+static func anim_seconds(res: Dictionary) -> float:
+	var t := 0.0
+	match res.get("kind", ""):
+		"throw":
+			t += 0.7 + (1.0 if res["bonus"] else 0.6)
+		"move":
+			t += (int(res["to"]) - int(res["from"])) * 0.1 + 0.2
+			if not res["captured"].is_empty():
+				t += 0.4
+		"timeout":
+			t += 1.0
+			if not res["action"].is_empty():
+				t += anim_seconds(res["action"])
+	for e: Dictionary in res.get("events", []):
+		if e["type"] in ["capture", "home", "no_move", "cancelled", "finished", "out"]:
+			t += 1.0
+		elif e["type"] == "turn":
+			t += 0.6
+	return t
+
+
+func _on_peer_left(pid: int) -> void:
+	print("peer_disconnected ", pid)
+	peer_info.erase(pid)
+	chat_at.erase(pid)
+	_leave(pid)
+
+
+func _leave(pid: int) -> void:
+	if not peer_room.has(pid):
+		return
+	var code: String = peer_room[pid]
+	peer_room.erase(pid)
+	var room: Dictionary = rooms.get(code, {})
+	if room.is_empty():
+		return
+	var members: Array = room["members"]
+	var m := {}
+	for x: Dictionary in members:
+		if x["peer"] == pid and not x["bot"]:
+			m = x
+	if m.is_empty():
+		return
+	if room["state"] == null:
+		members.erase(m)
+	else:
+		# Mid-game: a computer takes over the seat so the game can go on.
+		m["bot"] = true
+		m["peer"] = 0
+		for x: Dictionary in members:
+			if not x["bot"]:
+				_to(x["peer"], "cl_message", ["%s left. A computer plays for them." % m["name"]])
+		if (room["state"] as GameState).current == m["seat"]:
+			room["deadline"] = minf(room["deadline"], _now() + BOT_THINK)
+	var humans := members.filter(func(x: Dictionary) -> bool: return not x["bot"])
+	if humans.is_empty():
+		rooms.erase(code)
+		print("room %s closed" % code)
+		return
+	if room["host"] == pid:
+		room["host"] = humans[0]["peer"]
+	if room["state"] == null:
+		_send_lobby(room)
+
+
+func _add_member(room: Dictionary, pid: int, player_name: String) -> void:
+	var n := player_name.strip_edges().left(MAX_NAME)
+	if n.is_empty():
+		n = "Player"
+	var info: Dictionary = peer_info.get(pid, {"level": 1, "avatar": 0})
+	room["members"].append({"peer": pid, "name": n, "bot": false, "seat": -1, "level": info["level"], "avatar": info["avatar"]})
+	peer_room[pid] = room["code"]
+
+
+func _send_lobby(room: Dictionary) -> void:
+	var players: Array = []
+	for m: Dictionary in room["members"]:
+		players.append({"name": m["name"], "bot": m["bot"], "host": m["peer"] == room["host"],
+			"level": m["level"], "avatar": m["avatar"]})
+	var starts_in := maxf(0.0, room["auto_start"] - _now()) if room["public"] else -1.0
+	for m: Dictionary in room["members"]:
+		if not m["bot"]:
+			_to(m["peer"], "cl_lobby", [{"code": room["code"], "players": players, "public": room["public"],
+				"starts_in": starts_in, "lan": hosting, "you_host": m["peer"] == room["host"], "arena": room["arena"]}])
+
+
+func _room_of(pid: int) -> Dictionary:
+	return rooms.get(peer_room.get(pid, ""), {})
+
+
+## The sender's room, only if the game is running and it is the sender's turn.
+func _turn_room(pid: int) -> Dictionary:
+	var room := _room_of(pid)
+	if room.is_empty() or room["state"] == null:
+		return {}
+	var m := _member_by_seat(room, (room["state"] as GameState).current)
+	if m.is_empty() or m["bot"] or m["peer"] != pid:
+		return {}
+	return room
+
+
+func _member_by_seat(room: Dictionary, seat: int) -> Dictionary:
+	for m: Dictionary in room["members"]:
+		if m["seat"] == seat:
+			return m
+	return {}
+
+
+func _new_code() -> String:
+	while true:
+		var c := ""
+		for i in 4:
+			c += CODE_CHARS[rng.randi_range(0, CODE_CHARS.length() - 1)]
+		if not rooms.has(c):
+			return c
+	return ""
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
