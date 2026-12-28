@@ -146,6 +146,25 @@ func legal_moves() -> Array:
 	return out
 
 
+## The move to play for the player when there is no pawn to choose: every legal move starts from the
+## same square, or `follow` (the pawn already moved this way this turn) can use another throw.
+## With several throws waiting the best order is picked. Empty = the player must choose.
+func forced_move(follow := -1) -> Dictionary:
+	var lm := legal_moves()
+	if follow >= 0:
+		var at: int = pawns[current][follow]
+		var own := lm.filter(func(m: Dictionary) -> bool: return m["from"] == at)
+		if not own.is_empty():
+			lm = own
+	var best := {}
+	for m: Dictionary in lm:
+		if m["from"] != lm[0]["from"]:
+			return {}
+		if best.is_empty() or GameBot.score(self, m) > GameBot.score(self, best):
+			best = m
+	return best
+
+
 func move(pawn: int, roll_index: int) -> Dictionary:
 	if phase != Phase.MOVE or roll_index < 0 or roll_index >= rolls.size():
 		return {"ok": false}

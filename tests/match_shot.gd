@@ -25,7 +25,7 @@ func _initialize() -> void:
 	main._begin(GameState.new([0, 1, 2, 3] as Array[int]))
 	await _shot("v_versus", 2.2)
 	await create_timer(3.0).timeout
-	var ok: bool = main.versus == null and main.state != null and main.in_match and prof.AVATARS == 12
+	var ok: bool = main.versus == null and main.state != null and prof.AVATARS == 12
 	main.state.pawns[1][0] = 9
 	main.state.pawns[2][1] = 17
 	main.state.pawns[3][2] = 27
@@ -54,7 +54,7 @@ func _initialize() -> void:
 	main._show_marks()
 	await _shot("v_seat1", 0.3)
 	var foot: Vector2 = main.cam.unproject_position(main._cell_pos(BoardPath.cell(1, 9), 0.1))
-	ok = ok and foot.y > 0 and main._side(1) == 0 and main.cam.unproject_position(main._cell_pos(BoardPath.cell(1, 0), 0.0)).y > root.get_visible_rect().size.y * 0.6
+	ok = ok and foot.y > 0 and main._side(1) == 0 and main.cam.unproject_position(main._cell_pos(BoardPath.cell(1, 0), 0.0)).y > main.cam.unproject_position(Vector3.ZERO).y
 	main.online = false
 	main.bot_seats.clear()
 	main.state.current = 0
@@ -70,6 +70,21 @@ func _initialize() -> void:
 	var tapped: bool = main.state.pawns[0].max() == 2
 	print("TAP ", "ok" if tapped else "FAIL %s" % [main.state.pawns[0]])
 	ok = ok and tapped
+	# Ashta then 1 with every pawn at the start: both throws must be played without a tap.
+	while main.busy:
+		await process_frame
+	main.state = GameState.new([0, 1, 2, 3] as Array[int])
+	main.auto_pawn = -1
+	main.state.apply_throw(0)
+	main.state.apply_throw(1)
+	main._layout_pawns(false)
+	main._after_action()
+	for i in 80:
+		await create_timer(0.1).timeout
+		if main.state.pawns[0].max() == 9:
+			break
+	print("AUTO ", "ok" if main.state.pawns[0].max() == 9 else "FAIL %s" % [main.state.pawns[0]])
+	ok = ok and main.state.pawns[0].max() == 9
 	print("MATCH DONE" if ok else "MATCH FAIL: versus did not lead to the table")
 	quit(0 if ok else 1)
 

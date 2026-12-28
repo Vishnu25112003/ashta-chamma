@@ -14,6 +14,7 @@ const RUBY := Color("#8a1a2c")
 const EDGE := Color("#7a5230")  # dim border on dark wood
 const FRAME := Color("#d9a441")  # gold border
 
+const PANEL_MARGIN := 64.0  # corner size of panel_ornate.png
 const FRAME_MARGIN := 56.0  # corner size of frame_card.png
 const LOGO_RECT := Rect2(8, 74, 745, 669)  # the drawn part of logo.png
 
@@ -21,12 +22,12 @@ static var _tex := {}
 static var _theme: Theme
 static var _font: FontVariation
 static var _circle: Shader
-static var wide := true  # landscape layout (PC, or a match on the phone); false = portrait menus
+static var wide := true  # landscape layout (PC); false = portrait (phones, tall windows)
 
 
-## Picks the layout for this window. Phones: portrait menus, landscape match. PC: follows the window.
-static func fit_window(win: Window, in_match: bool) -> void:
-	wide = in_match or (win.size.x >= win.size.y and not OS.has_feature("mobile"))
+## Picks the layout for this window. Phones: always portrait. PC: follows the window.
+static func fit_window(win: Window) -> void:
+	wide = win.size.x >= win.size.y and not OS.has_feature("mobile")
 	var base := Vector2i(1280, 720) if wide else Vector2i(720, 1280)
 	if win.content_scale_size != base:
 		win.content_scale_size = base
@@ -81,7 +82,7 @@ static func theme() -> Theme:
 	t.set_color("font_outline_color", "Label", Color(0, 0, 0, 0.75))
 	t.set_constant("outline_size", "Label", 4)
 	_style_button(t, "Button", "btn_royal", CREAM)
-	t.set_stylebox("panel", "PanelContainer", sb_tex("panel_royal", 44, Vector4(26, 22, 26, 24)))
+	t.set_stylebox("panel", "PanelContainer", sb_tex("panel_ornate", PANEL_MARGIN, Vector4(30, 26, 30, 28)))
 	var le := StyleBoxFlat.new()
 	le.bg_color = WELL
 	le.border_color = FRAME
@@ -139,6 +140,7 @@ static func button(text: String, color := "royal", min_size := Vector2(0, 64), f
 	var fc := DARK if color == "gold" else CREAM
 	for k in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
 		b.add_theme_color_override(k, fc)
+	b.add_theme_color_override("font_disabled_color", CREAM)
 	b.add_theme_color_override("font_outline_color", Color(1, 0.95, 0.8, 0.35) if color == "gold" else Color(0, 0, 0, 0.55))
 	if icon_name != "":
 		b.icon = tex("icon_" + icon_name)
@@ -158,12 +160,16 @@ static func press_bounce(b: BaseButton) -> void:
 		b.create_tween().tween_property(b, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT))
 
 
-## Framed panel. kind: royal (dark wood), plum (maroon), inset (dark well). Old names map across.
-static func panel(kind := "royal", content := Vector4(26, 22, 26, 24)) -> PanelContainer:
-	kind = {"wood": "royal", "felt": "plum"}.get(kind, kind)
+## Dark wood panel in a carved gold frame.
+static func panel(content := Vector4(30, 26, 30, 28)) -> PanelContainer:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", sb_tex("panel_" + kind, 34 if kind == "inset" else 44, content))
+	p.add_theme_stylebox_override("panel", sb_tex("panel_ornate", PANEL_MARGIN, content))
 	return p
+
+
+## Gold-edged bar or card background: leaderboard rows, shop cards. `lit` = the gold one (yours, in use).
+static func row_box(lit := false, content := Vector4(18, 8, 18, 10)) -> StyleBoxTexture:
+	return sb_tex("row_gold" if lit else "row_maroon", 28, content)
 
 
 ## Full-screen room backdrop, cropped to cover any aspect.
@@ -192,28 +198,10 @@ static func logo() -> TextureRect:
 	return r
 
 
-## Crimson title ribbon with folded tails.
-static func ribbon(text: String, min_width := 320.0, font_size := 30) -> PanelContainer:
-	var p := PanelContainer.new()
-	var sb := StyleBoxTexture.new()
-	sb.texture = tex("ribbon")
-	sb.texture_margin_left = 76
-	sb.texture_margin_right = 76
-	sb.content_margin_left = 84
-	sb.content_margin_right = 84
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 26
-	p.add_theme_stylebox_override("panel", sb)
-	p.custom_minimum_size = Vector2(min_width, 86)
-	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var l := label(text, font_size, CREAM, 8)
-	l.add_theme_color_override("font_outline_color", Color("#5a0c1e"))
-	l.add_theme_font_override("font", font(800))
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.name = "Text"
-	p.add_child(l)
-	return p
+## Title plaque wide enough for its text.
+static func title_plaque(text: String, min_width := 360.0, font_size := 32) -> TextureRect:
+	var w := font(800).get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 150.0
+	return plaque(text, Vector2(minf(maxf(min_width, w), fit(2000)), 92), font_size)
 
 
 ## Gold-rimmed pill background. Its height must be one that build_ui.py draws for that colour.

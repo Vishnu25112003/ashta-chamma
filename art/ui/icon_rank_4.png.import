@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bjoiyn8ddiyji"
-path="res://.godot/imported/panel_royal.png-8ec3b6a0b51c300a706be127bb540461.ctex"
+uid="uid://d3by3go8w4v5k"
+path="res://.godot/imported/icon_rank_4.png-39e090fddb5ccbac536a31b8a70d036f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/ui/panel_royal.png"
-dest_files=["res://.godot/imported/panel_royal.png-8ec3b6a0b51c300a706be127bb540461.ctex"]
+source_file="res://art/ui/icon_rank_4.png"
+dest_files=["res://.godot/imported/icon_rank_4.png-39e090fddb5ccbac536a31b8a70d036f.ctex"]
 
 [params]
 

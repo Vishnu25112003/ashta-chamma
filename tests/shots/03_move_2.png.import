@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c5hntebx7bemr"
-path="res://.godot/imported/panel_plum.png-5a1206f41532f0b5a7b5c8571e984845.ctex"
+uid="uid://c7cav65jf571i"
+path="res://.godot/imported/03_move_2.png-ea9600576e48a0a0d14149b63a62d934.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/ui/panel_plum.png"
-dest_files=["res://.godot/imported/panel_plum.png-5a1206f41532f0b5a7b5c8571e984845.ctex"]
+source_file="res://tests/shots/03_move_2.png"
+dest_files=["res://.godot/imported/03_move_2.png-ea9600576e48a0a0d14149b63a62d934.ctex"]
 
 [params]
 

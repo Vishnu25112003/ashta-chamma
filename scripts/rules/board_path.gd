@@ -1,10 +1,11 @@
 class_name BoardPath
 ## 7x7 board geometry. Cells are Vector2i(col, row), row 6 = bottom (seat 0).
-## Path per seat: 24 outer (anti-clockwise) -> 16 middle (clockwise) -> 8 inner (anti-clockwise) -> centre.
+## Path per seat: 23 outer (anti-clockwise) -> straight up onto the middle ring's X box -> 15 middle
+## (clockwise, past the other three X boxes) -> 8 inner (anti-clockwise) -> centre. Seat 0 skips (2,6) and (2,5).
 
 const SIZE := 7
-const OUTER_LEN := 24
-const LAST := 48  # index of the centre square (home)
+const OUTER_LEN := 23
+const LAST := 46  # index of the centre square (home)
 const CENTER := Vector2i(3, 3)
 const SAFE := [
 	Vector2i(3, 6), Vector2i(6, 3), Vector2i(3, 0), Vector2i(0, 3),  # starts
@@ -36,8 +37,8 @@ static func is_safe(c: Vector2i) -> bool:
 
 static func _build_base() -> Array:
 	var p: Array = []
-	p.append_array(_walk(Vector2i(3, 6), Vector2i(1, 0), 0, 6, 24, true))
-	p.append_array(_walk(Vector2i(2, 5), Vector2i(-1, 0), 1, 5, 16, false))
+	p.append_array(_walk(Vector2i(3, 6), Vector2i(1, 0), 0, 6, OUTER_LEN, true))
+	p.append_array(_walk(Vector2i(1, 5), Vector2i(0, -1), 1, 5, 15, false))
 	p.append_array(_walk(Vector2i(3, 4), Vector2i(1, 0), 2, 4, 8, true))
 	p.append(CENTER)
 	return p

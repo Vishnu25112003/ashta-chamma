@@ -31,6 +31,9 @@ func _initialize() -> void:
 	for i in 4:
 		st.rank[i] = [1, 3, 2, 0][i]
 	st.is_out[3] = true
+	for i in 3:
+		st.pawns[i].fill(BoardPath.LAST)
+	main.game_mode = "arena"
 	st.phase = 2  # GAME_OVER
 	main.seat_captures[0] = 2
 	main.get_node("/root/Profile").data["xp"] = 90

@@ -71,34 +71,6 @@ def brass(t):
     return np.where(t < 0.45, hi * (1 - t / 0.45) + mid * (t / 0.45), mid * (1 - (t - 0.45) / 0.55) + lo * ((t - 0.45) / 0.55))
 
 
-def panel(name, w=160, h=160, inset=8, r=30, border=7, fill="wood"):
-    """Wood (or felt) panel with a brass frame and a soft drop shadow."""
-    d, x, y = round_rect_sdf(w, h, inset, inset - 2, w - inset, h - inset - 2, r)
-    ds, _, _ = round_rect_sdf(w, h, inset, inset + 3, w - inset, h - inset + 3, r)
-    shadow = np.clip(1 - (ds + 2) / 8, 0, 1) * 0.45
-    if fill == "wood":
-        inner = wood(h, w)
-    else:
-        n = blur(rng.normal(0, 1, (h, w)), 1)
-        inner = hexc("#7d1a15") + 0.035 * n[..., None]
-    vert = (y - inset) / (h - 2 * inset)
-    inner = inner * (1.08 - 0.25 * vert[..., None])                  # light from the top
-    inner = inner * (1 - 0.35 * np.clip(1 + (d + border) / 10, 0, 1)[..., None] * 0)  # (kept flat)
-    rim = brass(vert * 0.9 + 0.1 * np.clip(-d / border, 0, 1))
-    in_rim = cov(d + border)
-    col = rim * (1 - in_rim[..., None]) + inner * in_rim[..., None]
-    dark_line = np.exp(-((d + border) / 1.1) ** 2)[..., None]       # groove between rim and inner
-    col = col * (1 - 0.55 * dark_line)
-    inner_shadow = np.clip(1 - (-(d + border)) / 9, 0, 1) * in_rim
-    col = col * (1 - 0.35 * inner_shadow[..., None])
-    a = cov(d)
-    rgba = np.zeros((h, w, 4))
-    rgba[..., :3] = col
-    rgba[..., 3] = a + shadow * (1 - a)
-    rgba[..., :3] = rgba[..., :3] * (a / np.maximum(rgba[..., 3], 1e-4))[..., None]
-    save_png(rgba, name)
-
-
 def button(name, top, bottom, w=128, h=88, r=26, lip=7):
     """Glossy 3D pill: coloured face, darker lip under it, gloss band on the upper half."""
     d, x, y = round_rect_sdf(w, h, 4, 3, w - 4, h - 4, r)
@@ -150,8 +122,6 @@ def ring(name, n=256, width=14):
 
 
 def textures():
-    panel("panel_wood")
-    panel("panel_felt", fill="felt", border=5)
     button("btn_gold", "#ffd76a", "#d98d1c")
     button("btn_green", "#62d26f", "#1f8a3a")
     button("btn_red", "#ff6f5e", "#b5231d")
@@ -507,41 +477,6 @@ def gold_button(name, top, bottom, w=128, h=88, r=26, rim=5):
     save_png(rgba, name)
 
 
-def royal_panel(name, w=200, h=200, inset=8, r=34, border=8, fill="royal"):
-    d, x, y = round_rect_sdf(w, h, inset, inset - 2, w - inset, h - inset - 2, r)
-    ds, _, _ = round_rect_sdf(w, h, inset, inset + 4, w - inset, h - inset + 4, r)
-    shadow = np.clip(1 - (ds + 2) / 10, 0, 1) * 0.5
-    if fill == "royal":
-        inner = wood(h, w, "#2c140b", "#381a0d")
-    elif fill == "plum":
-        n = blur(rng.normal(0, 1, (h, w)), 2)
-        t = (y / h)[..., None]
-        inner = hexc("#7d1a2a") * (1 - t) + hexc("#430c16") * t + 0.03 * n[..., None]
-    else:  # inset: dark well
-        n = blur(rng.normal(0, 1, (h, w)), 2)
-        inner = hexc("#1d0d07") + 0.02 * n[..., None]
-    vert = (y - inset) / (h - 2 * inset)
-    rim = brass(vert * 0.9 + 0.1 * np.clip(-d / border, 0, 1))
-    in_rim = cov(d + border)
-    col = rim * (1 - in_rim[..., None]) + inner * in_rim[..., None]
-    col = col * (1 - 0.6 * np.exp(-((d + border) / 1.2) ** 2)[..., None])         # groove
-    col = col + 0.25 * np.exp(-((d + 1.6) / 1.0) ** 2)[..., None] * (vert < 0.5)[..., None]  # rim highlight
-    inner_shadow = np.clip(1 - (-(d + border)) / 12, 0, 1) * in_rim
-    col = col * (1 - 0.45 * inner_shadow[..., None])
-    gl = np.exp(-((-(d + border) - 5) / 1.0) ** 2) * in_rim                     # thin inner gold pinstripe
-    col = col * (1 - 0.6 * gl[..., None]) + hexc(GOLD_LINE) * 0.6 * gl[..., None]
-    for cx, cy in ((inset + 22, inset + 20), (w - inset - 22, inset + 20), (inset + 22, h - inset - 24), (w - inset - 22, h - inset - 24)):
-        dd = np.abs(x - cx) + np.abs(y - cy)                                    # gold diamond studs
-        stud = cov(dd - 6)
-        col = col * (1 - stud[..., None]) + brass((y - cy + 6) / 12)[..., :] * stud[..., None]
-    a = cov(d)
-    rgba = np.zeros((h, w, 4))
-    rgba[..., :3] = col
-    rgba[..., 3] = a + shadow * (1 - a)
-    rgba[..., :3] = rgba[..., :3] * (a / np.maximum(rgba[..., 3], 1e-4))[..., None]
-    save_png(rgba, name)
-
-
 def bar_strip(name, flip=False, w=64, h=110):
     """Top / bottom bar: dark wood with a gold trim edge (stretches horizontally)."""
     y, x = np.mgrid[0:h, 0:w] + 0.5
@@ -558,32 +493,6 @@ def bar_strip(name, flip=False, w=64, h=110):
     rgba = np.zeros((h, w, 4))
     rgba[..., :3] = col * (a > 0.5)[..., None] + 0.0
     rgba[..., 3] = a
-    save_png(rgba, name)
-
-
-def ribbon(name, w=400, h=104):
-    """Title ribbon: crimson band, gold edges, folded notched tails."""
-    y, x = np.mgrid[0:h, 0:w] + 0.5
-    rgba = np.zeros((h, w, 4))
-    ymid, hh = (34 + h - 8) / 2, (h - 8 - 34) / 2
-    tail = (y > 34) & (y < h - 8) & (((x > 4 + 22 * (1 - np.abs(y - ymid) / hh)) & (x < 70)) |
-                                     ((x < w - 4 - 22 * (1 - np.abs(y - ymid) / hh)) & (x > w - 70)))
-    rgba[tail, :3] = hexc("#6a1220")
-    rgba[tail, 3] = 1
-    fold = (y > h - 34) & (y < h - 8) & (((x > 46) & (x < 70) & (y - (h - 34) < (x - 46) * 1.1)) |
-                                         ((x < w - 46) & (x > w - 70) & (y - (h - 34) < (w - 46 - x) * 1.1)))
-    rgba[fold, :3] = hexc("#37080f")
-    rgba[fold, 3] = 1
-    d, _, _ = round_rect_sdf(w, h, 46, 8, w - 46, h - 30, 8)
-    t = np.clip((y - 8) / (h - 38), 0, 1)[..., None]
-    band = hexc("#b52a3c") * (1 - t) + hexc("#6d1220") * t
-    band = band + 0.18 * np.clip(1 - (y - 8) / 22, 0, 1)[..., None]
-    gold = np.exp(-((d + 4) / 1.6) ** 2)
-    band = band * (1 - gold[..., None]) + brass(t[..., 0]) * gold[..., None]
-    band = band * (1 - 0.5 * np.exp(-((d + 0.8) / 1.0) ** 2))[..., None]
-    a = cov(d)
-    rgba[..., :3] = rgba[..., :3] * (1 - a[..., None]) + band * a[..., None]
-    rgba[..., 3] = np.maximum(rgba[..., 3], a)
     save_png(rgba, name)
 
 
@@ -605,68 +514,6 @@ def round_btn(name, top, bottom, n=160):
     rgba[..., 3] = a + sh * (1 - a)
     rgba[..., :3] *= (a / np.maximum(rgba[..., 3], 1e-4))[..., None]
     save_png(rgba, name)
-
-
-def flat_icon(name, a_fn, top="#fff1c4", bottom="#e0a63c", n=192, extra=None):
-    """Flat 2D icon: coverage from a_fn(x, y, n) -> 0..1, gold gradient, dark outline, shadow."""
-    y, x = np.mgrid[0:n, 0:n] + 0.5
-    a = np.clip(a_fn(x, y, n), 0, 1)
-    t = np.clip(y / n, 0, 1)[..., None]
-    col = hexc(top) * (1 - t) + hexc(bottom) * t
-    grow = blur(a, 3)
-    outline = np.clip(grow * 3, 0, 1) * (1 - a)
-    shadow = np.roll(np.clip(blur(a, 4) * 2, 0, 1), 5, 0) * 0.5
-    rgba = np.zeros((n, n, 4))
-    rgba[..., :3] = col * a[..., None] + hexc("#241008") * (1 - a[..., None])
-    rgba[..., 3] = np.maximum(a, np.maximum(outline, shadow))
-    if extra is not None:
-        ea, ec = extra(x, y, n)
-        ea = np.clip(ea, 0, 1)
-        eo = np.clip(blur(ea, 2) * 3, 0, 1) * (1 - ea)
-        rgba[..., :3] = rgba[..., :3] * (1 - eo[..., None]) + hexc("#241008") * eo[..., None]
-        rgba[..., :3] = rgba[..., :3] * (1 - ea[..., None]) + hexc(ec) * ea[..., None]
-        rgba[..., 3] = np.maximum(rgba[..., 3], np.maximum(ea, eo))
-    save_png(rgba, "icon_" + name)
-
-
-def _wifi(x, y, n):
-    cx, cy = n / 2, n * 0.78
-    rr = np.hypot(x - cx, y - cy)
-    ang = np.abs(np.arctan2(x - cx, cy - y))
-    a = np.zeros_like(x)
-    for r in (n * 0.24, n * 0.40, n * 0.56):
-        a = np.maximum(a, cov(np.abs(rr - r) - n * 0.045) * cov((ang - 0.78) * r))
-    return np.maximum(a, cov(rr - n * 0.075))
-
-
-def _slash(x, y, n):
-    d = np.abs((x - n / 2) + (y - n / 2)) / np.sqrt(2)
-    return cov(d - n * 0.045) * cov(np.hypot(x - n / 2, y - n / 2) - n * 0.42), "#ff4a4a"
-
-
-def _cloud(x, y, n):
-    a = cov(np.hypot(x - n * 0.38, y - n * 0.55) - n * 0.17)
-    a = np.maximum(a, cov(np.hypot(x - n * 0.56, y - n * 0.45) - n * 0.22))
-    a = np.maximum(a, cov(np.hypot(x - n * 0.72, y - n * 0.6) - n * 0.14))
-    d, _, _ = round_rect_sdf(n, n, n * 0.2, n * 0.55, n * 0.86, n * 0.74, n * 0.09)
-    return np.maximum(a, cov(d))
-
-
-def _cloud_x(x, y, n):
-    cx, cy, s = n * 0.56, n * 0.56, n * 0.1
-    d1 = np.abs((x - cx) - (y - cy)) / np.sqrt(2)
-    d2 = np.abs((x - cx) + (y - cy)) / np.sqrt(2)
-    box = (np.abs(x - cx) < s) & (np.abs(y - cy) < s)
-    return np.maximum(cov(d1 - n * 0.03), cov(d2 - n * 0.03)) * box, "#ff4a4a"
-
-
-def _magnifier(x, y, n):
-    cx, cy, R = n * 0.42, n * 0.42, n * 0.24
-    rr = np.hypot(x - cx, y - cy)
-    ring_ = cov(np.abs(rr - R) - n * 0.05)
-    hx, hy = (x - cx) / np.sqrt(2) + (y - cy) / np.sqrt(2), (x - cx) / np.sqrt(2) - (y - cy) / np.sqrt(2)
-    handle = cov(np.abs(hy) - n * 0.06) * cov(np.abs(hx - n * 0.47) - n * 0.15)
-    return np.maximum(ring_, handle)
 
 
 def _q(x, y, n):
@@ -777,6 +624,18 @@ def sheets():
         else:                                                               # card frame: smaller, for 9-slice use
             k = 0.72 if name == "frame_card" else 1.0
             fit(c, int(c.shape[1] * k), int(c.shape[0] * k), name)
+    for file, boxes in PARTS.items():
+        px = keyed(file)
+        for name, (x0, y0, x1, y1, k) in boxes.items():                     # k = scale, 0 = square icon
+            c = px[y0:y1, x0:x1]
+            ys, xs = np.where(c[..., 3] > 0.3)
+            c = c[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            if name == "cowrie_icon":
+                c = np.rot90(c)                                             # upright; lying down it looks like lips
+            if k:
+                fit(c, int(c.shape[1] * k), int(c.shape[0] * k), name)
+            else:
+                fit(square(c), 256, 256, name)
     px = keyed("avatars_sheet.png")
     n = px.shape[0] // 3
     for i in range(12):
@@ -794,14 +653,17 @@ ICON_SHEET = ["gift", "shell", "coins", "globe", "pawn", "people",
               "wifi", "pawns", "bag", "home", "trophy", "profile",
               "gear", "coin", "star", "laurel", "lock", "back"]
 FRAMES = ["frame_card", "ring_ornate", "throw_button", "plaque", "plaque_laurel", "vs"]
+PARTS = {"results_sheet.png": {"podium": (0, 120, 1000, 540, 1), "panel_ornate": (1000, 40, 1536, 540, 0.72),
+                               "row_maroon": (0, 600, 900, 785, 0.62), "row_gold": (0, 790, 900, 980, 0.62),
+                               "crown": (900, 620, 1230, 910, 0.8), "icon_rank_4": (1235, 620, 1536, 910, 0)},
+         "state_icons_sheet.png": {"icon_wifi_off": (0, 0, 510, 470, 0), "icon_cloud_off": (510, 0, 1030, 470, 0),
+                                   "icon_search": (1030, 0, 1536, 470, 0), "cowrie_icon": (100, 500, 690, 930, 0),
+                                   "cloth_icon": (700, 470, 1330, 1000, 0)}}
 MATCH_ICONS = ["medal_gold", "medal_silver", "medal_bronze", "xp", "heart", "chat",
                "pause", "clock", "crown", "crest", "coin_pile", "pawn_white"]
 
 
 def room():
-    royal_panel("panel_royal")
-    royal_panel("panel_plum", fill="plum")
-    royal_panel("panel_inset", fill="inset", border=5, r=24)
     for name, top, bottom in (("royal", "#a3263a", "#560d1a"),
                               ("red", "#ec4a3f", "#9a1414"), ("green", "#56c23a", "#176b12"),
                               ("blue", "#2f8df2", "#0a3f9e"), ("orange", "#f79a2b", "#b04c05"),
@@ -814,14 +676,10 @@ def room():
             gold_button("pill_%s_%d" % (name, h), top, bottom, h + 40, h, (h - 10) / 2, 5 if h < 110 else 6)
     bar_strip("bar_top")
     bar_strip("bar_bottom", flip=True)
-    ribbon("ribbon")
     round_btn("round_maroon", "#a3263a", "#4f0b17")
     round_btn("round_wood", "#5e2f19", "#2a120a")
     round_btn("round_green", "#56c23a", "#176b12")
     round_btn("round_red", "#ff5a4a", "#a01414")
-    flat_icon("wifi_off", _wifi, "#e9dcc4", "#a08a68", extra=_slash)
-    flat_icon("cloud_off", _cloud, "#f3e8d2", "#b8a283", extra=_cloud_x)
-    flat_icon("search", _magnifier)
     sheets()
     logo_assets()
 
