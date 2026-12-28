@@ -35,7 +35,7 @@ func _click(pos: Vector2) -> void:
 		e.pressed = down
 		e.position = pos
 		e.global_position = pos
-		root.push_input(e)
+		root.push_input(e, true)  # positions are in UI units, whatever the window size
 
 func _shot(n: String) -> void:
 	root.get_texture().get_image().save_png("res://tests/shots/%s.png" % n)

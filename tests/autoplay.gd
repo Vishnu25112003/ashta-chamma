@@ -35,6 +35,8 @@ func _initialize() -> void:
 				await create_timer(0.3).timeout
 				await _shot("move_%d" % actions)
 			var lm: Array = main.state.legal_moves()
+			if main.busy or lm.is_empty():
+				continue  # the game moved by itself meanwhile
 			lm.shuffle()
 			main._do_move(lm[0]["pawn"], lm[0]["roll_index"])
 	Engine.time_scale = 1.0

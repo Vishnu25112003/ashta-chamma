@@ -31,7 +31,7 @@ func _ready() -> void:
 		return
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	theme = UIKit.theme()
-	UIKit.fit_window(get_window(), false)
+	UIKit.fit_window(get_window())
 	add_child(UIKit.backdrop())
 
 	_logo = UIKit.logo()
@@ -81,7 +81,7 @@ func _ready() -> void:
 
 
 func _layout() -> void:
-	UIKit.fit_window(get_window(), false)
+	UIKit.fit_window(get_window())
 	var s := get_viewport_rect().size
 	_frame.custom_minimum_size.x = UIKit.fit(620)
 	_tip.custom_minimum_size.x = UIKit.fit(820)

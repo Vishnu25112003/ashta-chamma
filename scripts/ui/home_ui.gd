@@ -144,7 +144,7 @@ func _build() -> void:
 	move_child(_screen, 0)
 	_screen.add_child(UIKit.backdrop())
 	var top: int = (92 if UIKit.wide else 100) + inset[0]
-	var bottom: int = (88 if UIKit.wide else 112) + inset[1]
+	var bottom: int = (88 if UIKit.wide else 136) + inset[1]
 	_build_top_bar(top, inset[0])
 	for p in ["home", "play", "shop", "collection", "leaders", "profile"]:  # over the bar: the wide logo overlaps it
 		var c := Control.new()
@@ -267,7 +267,8 @@ func _build_nav(height: int, inset: int) -> void:
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 14 if UIKit.wide else 0)
 	if not UIKit.wide:
-		h.offset_top = -4  # the open tab stands a little above the bar
+		h.offset_top = 18  # keeps the open tab inside the bar, clear of its gold edge
+		h.offset_bottom = -inset - 8
 	for e in [["shop", "Shop", "bag"], ["collection", "Collection", "pawn"], ["home", "Home", "home"],
 			["leaders", "Leaders", "trophy"], ["profile", "Profile", "profile"]]:
 		var b := Button.new()
@@ -434,13 +435,11 @@ func _build_play(page: Control) -> void:
 
 
 func _page_ribbon(t: String) -> Control:
-	var r := UIKit.ribbon(t, 360, 30)
-	r.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	return r
+	return UIKit.title_plaque(t)
 
 
 func _section_label(t: String) -> Label:
-	var l := UIKit.label(t, 16, UIKit.MUTED, 4)
+	var l := UIKit.label(t, 20, UIKit.GOLD, 5)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	return l
 
@@ -629,7 +628,7 @@ func open_rules() -> void:
 	var v := open_dialog("Rules")
 	for t in ["Throw the %d cowries and move a pawn along the spiral to the centre square." % GameRules.COWRIES,
 			"Land on another player's pawn to send it back to its start. X squares are safe.",
-			"You must capture once before your pawns may enter the inner squares.",
+			"Capture once to open the inside. Pawns enter on the X square, pass the other three X squares, then go to the centre.",
 			"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
 			"The first to bring all %d pawns home wins. The top three share the prize pot." % GameRules.PAWNS_PER_PLAYER]:
 		var l := UIKit.label(t, 22, UIKit.CREAM, 3)
@@ -703,7 +702,7 @@ func toast(text: String, bad := false) -> void:
 	_toast_tw.tween_property(status_label, "modulate:a", 0.0, 0.5)
 
 
-func open_dialog(title: String, width := 560.0) -> VBoxContainer:
+func open_dialog(title: String, width := 640.0) -> VBoxContainer:
 	close_dialog()
 	width = UIKit.fit(width)
 	var dim := ColorRect.new()
@@ -721,10 +720,9 @@ func open_dialog(title: String, width := 560.0) -> VBoxContainer:
 	holder.add_theme_constant_override("separation", -40)
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dim.add_child(holder)
-	var rib := UIKit.ribbon(title, maxf(340.0, minf(width - 60.0, 120.0 + title.length() * 17.0)), 30)
-	rib.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var rib := UIKit.title_plaque(title)
 	rib.z_index = 1
-	var p := UIKit.panel("royal", Vector4(34, 50, 34, 30))
+	var p := UIKit.panel(Vector4(36, 62, 36, 36))
 	p.custom_minimum_size.x = width
 	holder.add_child(p)
 	holder.add_child(rib)
@@ -738,7 +736,7 @@ func open_dialog(title: String, width := 560.0) -> VBoxContainer:
 	x.pressed.connect(close_dialog)
 	dim.add_child(x)  # not inside the panel: containers would stretch it
 	p.item_rect_changed.connect(func() -> void:
-		x.position = p.global_position - dim.global_position + Vector2(p.size.x - 50, -18))
+		x.position = p.global_position - dim.global_position + Vector2(p.size.x - 44, -22))
 	_dialog = dim
 	p.ready.connect(func() -> void: UIKit.pop_in(holder))
 	return v
@@ -776,7 +774,7 @@ func _flow(parent: Control, sep := 12) -> Container:
 
 
 func _note(parent: Control, text: String, color := UIKit.MUTED) -> Label:
-	var l := UIKit.label(text, 19, color, 3)
+	var l := UIKit.label(text, 21, color, 4)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	parent.add_child(l)
@@ -808,9 +806,9 @@ func open_pass() -> void:
 
 
 func open_friends() -> void:
-	var v := open_dialog("Play with Friends", 600)
+	var v := open_dialog("Play with Friends", 660)
 	_note(v, "Create a room and share its code, or join a friend's room. No fee, full XP.")
-	var create := UIKit.button("Create a room", "gold", Vector2(0, 66), 24, "home")
+	var create := UIKit.pill_button("Create a room", "green", "home", Vector2(440, 84), 30)
 	create.pressed.connect(main._online_go.bind("create"))
 	v.add_child(create)
 	var r := _row(v, 10)
@@ -826,9 +824,9 @@ func open_friends() -> void:
 
 
 func open_wifi() -> void:
-	var v := open_dialog("Same Wi-Fi", 620)
+	var v := open_dialog("Same Wi-Fi", 660)
 	_note(v, "No internet needed. One phone hosts, the others join. No fee, full XP.")
-	var host := UIKit.button("Host a game on this Wi-Fi", "gold", Vector2(0, 66), 24, "home")
+	var host := UIKit.pill_button("Host a game", "green", "wifi", Vector2(440, 84), 30)
 	host.pressed.connect(main._host_lan)
 	v.add_child(host)
 	v.add_child(_section_label("GAMES ON YOUR WI-FI"))
@@ -851,22 +849,16 @@ func open_daily() -> void:
 		var claimed: bool = i < st["day"] or (i == st["day"] and not st["ready"])
 		var today: bool = i == st["day"]
 		var p := PanelContainer.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = UIKit.RUBY if today else Color(UIKit.WELL, 0.92)
-		sb.border_color = UIKit.GOLD if today else UIKit.EDGE
-		sb.set_border_width_all(3 if today else 2)
-		sb.set_corner_radius_all(14)
-		sb.set_content_margin_all(8)
-		p.add_theme_stylebox_override("panel", sb)
-		p.custom_minimum_size = Vector2(92 if UIKit.wide else 140, 120)
+		p.add_theme_stylebox_override("panel", UIKit.row_box(today, Vector4(8, 8, 8, 12)))
+		p.custom_minimum_size = Vector2(98 if UIKit.wide else 138, 132)
 		r.add_child(p)
 		var c := VBoxContainer.new()
 		c.alignment = BoxContainer.ALIGNMENT_CENTER
 		p.add_child(c)
-		var d := UIKit.label("Day %d" % (i + 1), 18, UIKit.MUTED, 3)
+		var d := UIKit.label("Day %d" % (i + 1), 20, UIKit.CREAM, 4)
 		d.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		c.add_child(d)
-		var ic := UIKit.icon("gift" if i == 6 else "coin", 44)
+		var ic := UIKit.icon("gift" if i == 6 else "coin", 54)
 		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		c.add_child(ic)
 		var a := UIKit.label(UIKit.format_coins(Profile.DAILY_COINS[i]), 20, UIKit.GOLD, 4)
@@ -874,8 +866,7 @@ func open_daily() -> void:
 		c.add_child(a)
 		if claimed:
 			p.modulate = Color(0.55, 0.55, 0.55)
-	var claim := UIKit.button("Claim %s" % UIKit.format_coins(st["coins"]) if st["ready"] else "Claimed today", "green", Vector2(280, 70), 28)
-	claim.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var claim := UIKit.pill_button("Claim %s" % UIKit.format_coins(st["coins"]) if st["ready"] else "Claimed today", "green", "coin", Vector2(340, 84), 32)
 	claim.disabled = not st["ready"]
 	claim.pressed.connect(func() -> void:
 		var got: int = Profile.claim_daily(Profile.now())
@@ -930,7 +921,7 @@ func coin_burst(from: Control, amount: int) -> void:
 
 
 func open_settings() -> void:
-	var v := open_dialog("Settings", 560)
+	var v := open_dialog("Settings", 620)
 	var g := GridContainer.new()
 	g.columns = 2
 	g.add_theme_constant_override("h_separation", 24)
@@ -964,7 +955,7 @@ func open_settings() -> void:
 # ================================================================ shop / collection
 
 func _build_shop(page: Control, mode: String) -> void:
-	var p := UIKit.panel("wood", Vector4(28, 18, 28, 22))
+	var p := UIKit.panel(Vector4(28, 18, 28, 22))
 	p.set_anchors_preset(Control.PRESET_FULL_RECT)
 	p.offset_left = 60 if UIKit.wide else 16
 	p.offset_right = -p.offset_left
@@ -1014,35 +1005,31 @@ func _item_card(it: Dictionary, mode: String) -> Control:
 	var owned: bool = Profile.owns(it["id"])
 	var eq: bool = Profile.equipped(it["kind"]) == it["id"]
 	var p := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(UIKit.WELL, 0.92)
-	sb.border_color = UIKit.GOLD if eq else UIKit.EDGE
-	sb.set_border_width_all(3 if eq else 2)
-	sb.set_corner_radius_all(16)
-	sb.set_content_margin_all(10)
-	p.add_theme_stylebox_override("panel", sb)
-	p.custom_minimum_size.x = 200 if UIKit.wide else 190  # three across on a phone
+	p.add_theme_stylebox_override("panel", UIKit.row_box(eq, Vector4(8, 12, 8, 14)))
+	var width := 200 if UIKit.wide else (192 if mode == "shop" else 144)  # one kind per line on a phone
+	p.custom_minimum_size.x = width
+	var btn := Vector2(width - 20, 54)
 	var v := VBoxContainer.new()
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", 4)
 	p.add_child(v)
-	var prev := item_preview(it, 86)
+	var prev := item_preview(it, 96)
 	prev.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(prev)
-	var n := UIKit.label(it["name"], 22)
+	var n := UIKit.label(it["name"], 22, UIKit.CREAM, 5)
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(n)
 	var b: Button
 	if mode == "shop":
 		var why: String = Profile.buy_block_reason(it["id"])
 		if owned:
-			b = UIKit.button("Owned", "grey", Vector2(170, 52), 20)
+			b = UIKit.button("Owned", "grey", btn, 20)
 			b.disabled = true
 		elif why.begins_with("Level"):
-			b = UIKit.button(why, "grey", Vector2(170, 52), 20, "lock")
+			b = UIKit.button(why, "grey", btn, 20, "lock")
 			b.disabled = true
 		else:
-			b = UIKit.button(UIKit.format_coins(it["price"]), "gold", Vector2(170, 52), 22, "coin")
+			b = UIKit.button(UIKit.format_coins(it["price"]), "gold", btn, 22, "coin")
 			b.pressed.connect(func() -> void:
 				if Profile.buy(it["id"]):
 					Profile.equip(it["id"])
@@ -1051,13 +1038,13 @@ func _item_card(it: Dictionary, mode: String) -> Control:
 					toast(Profile.buy_block_reason(it["id"]), true))
 	else:
 		if eq:
-			b = UIKit.button("In use", "green", Vector2(170, 52), 20)
+			b = UIKit.button("In use", "green", btn, 20)
 			b.disabled = true
 		elif owned:
-			b = UIKit.button("Use", "gold", Vector2(170, 52), 22)
+			b = UIKit.button("Use", "gold", btn, 22)
 			b.pressed.connect(func() -> void: Profile.equip(it["id"]))
 		else:
-			b = UIKit.button("Shop", "wood", Vector2(170, 52), 20, "bag")
+			b = UIKit.button("Shop", "wood", btn, 20, "bag")
 			b.pressed.connect(show_page.bind("shop"))
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(b)
@@ -1084,38 +1071,66 @@ func item_preview(it: Dictionary, size: float) -> Control:
 
 # ================================================================ leaderboard / profile
 
-var _leaders_body: VBoxContainer
+var _leaders_body: BoxContainer
 
 
 func _build_leaders(page: Control) -> void:
-	var p := UIKit.panel("wood", Vector4(28, 18, 28, 22))
+	var p := UIKit.panel(Vector4(34, 24, 34, 40))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
-	p.custom_minimum_size.x = UIKit.fit(720)
+	p.custom_minimum_size.x = UIKit.fit(900)
 	page.add_child(p)
-	_leaders_body = VBoxContainer.new()
-	_leaders_body.add_theme_constant_override("separation", 10)
+	_leaders_body = BoxContainer.new()  # wide: you on the left, your records on the right
+	_leaders_body.vertical = not UIKit.wide
+	_leaders_body.add_theme_constant_override("separation", 34 if UIKit.wide else 10)
 	p.add_child(_leaders_body)
 
 
 func _refresh_leaders() -> void:
 	for ch in _leaders_body.get_children():
 		ch.queue_free()
-	_leaders_body.add_child(_page_ribbon("Leaderboard"))
+	var you := VBoxContainer.new()
+	you.alignment = BoxContainer.ALIGNMENT_CENTER
+	you.add_theme_constant_override("separation", 10)
+	_leaders_body.add_child(you)
+	var list := VBoxContainer.new()
+	list.alignment = BoxContainer.ALIGNMENT_CENTER
+	list.add_theme_constant_override("separation", 10)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_leaders_body.add_child(list)
+	you.add_child(_page_ribbon("Leaderboard"))
 	var d: Dictionary = Profile.data
 	var rows := [["trophy", "Games won", str(d["wins"])], ["medal_gold", "Podium finishes", str(d["podiums"])],
 		["star", "Level", str(d["level"])], ["coin", "Most coins held", UIKit.format_coins(d["best_coins"])],
 		["heart", "Best win streak", str(d["best_streak"])]]
-	_leaders_body.add_child(_section_label("YOUR RECORDS"))
+	var who := Control.new()  # your portrait with the crown
+	who.custom_minimum_size = Vector2(190, 232)
+	who.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	you.add_child(who)
+	var av := UIKit.avatar(d["avatar"], 190, Color("#7a2030"), "ring_ornate")
+	av.position.y = 42
+	av.size = av.custom_minimum_size
+	who.add_child(av)
+	var crown := UIKit.icon("res://art/ui/crown.png", 92)
+	crown.position = Vector2(49, -14)
+	crown.size = crown.custom_minimum_size
+	who.add_child(crown)
+	var star := UIKit.level_badge(d["level"], 66)
+	star.position = Vector2(132, 164)
+	star.size = star.custom_minimum_size
+	who.add_child(star)
+	var nm := UIKit.title(Profile.display_name(), 34)
+	you.add_child(nm)
+	list.add_child(_section_label("YOUR RECORDS"))
 	for r in rows:
-		_leaders_body.add_child(_stat_row(r[0], r[1], r[2]))
-	_note(_leaders_body, "World rankings appear here once the online server is live.", UIKit.MUTED)
+		list.add_child(_stat_row(r[0], r[1], r[2]))
+	_note(list, "World rankings appear here once the online server is live.", UIKit.MUTED)
 
 
 func _stat_row(icon_name: String, text: String, value: String) -> Control:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", UIKit.dark_box(0.85, 14))
+	p.add_theme_stylebox_override("panel", UIKit.row_box(false, Vector4(22, 6, 26, 8)))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	p.add_child(h)
@@ -1131,7 +1146,7 @@ var _profile_body: VBoxContainer
 
 
 func _build_profile(page: Control) -> void:
-	var p := UIKit.panel("wood", Vector4(30, 18, 30, 22))
+	var p := UIKit.panel(Vector4(34, 24, 34, 46))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1247,11 +1262,10 @@ func show_state(kind: String, detail := "", retry := Callable()) -> void:
 	col.grow_vertical = Control.GROW_DIRECTION_BOTH
 	col.add_theme_constant_override("separation", -40)
 	_state.add_child(col)
-	var rib := UIKit.ribbon(st["title"], 420, 32)
-	rib.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var rib := UIKit.title_plaque(st["title"], 440, 34)
 	rib.z_index = 1
 	col.add_child(rib)
-	var p := UIKit.panel("royal", Vector4(44, 56, 44, 34))
+	var p := UIKit.panel(Vector4(44, 66, 44, 42))
 	p.custom_minimum_size.x = UIKit.fit(680)
 	col.add_child(p)
 	var v := VBoxContainer.new()
@@ -1265,17 +1279,17 @@ func show_state(kind: String, detail := "", retry := Callable()) -> void:
 		var big := UIKit.title(st["big"], 96)
 		art.add_child(big)
 	var ich := Control.new()  # plain holder so the float tween isn't undone by the container
-	ich.custom_minimum_size = Vector2(120, 120)
+	ich.custom_minimum_size = Vector2(170, 170)
 	ich.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art.add_child(ich)
-	var ic := UIKit.icon(st["icon"], 120)
-	ic.size = Vector2(120, 120)
+	var ic := UIKit.icon(st["icon"], 170)
+	ic.size = Vector2(170, 170)
 	ich.add_child(ic)
 	var bob := ic.create_tween().set_loops()  # gentle float so the page doesn't feel frozen
 	bob.tween_property(ic, "position:y", -8.0, 0.9).set_trans(Tween.TRANS_SINE).as_relative()
 	bob.tween_property(ic, "position:y", 8.0, 0.9).set_trans(Tween.TRANS_SINE).as_relative()
 	var msg := _note(v, st["text"], UIKit.CREAM)
-	msg.add_theme_font_size_override("font_size", 21)
+	msg.add_theme_font_size_override("font_size", 23)
 	if detail != "":
 		_note(v, detail, UIKit.MUTED)
 	var r := _flow(v, 14)

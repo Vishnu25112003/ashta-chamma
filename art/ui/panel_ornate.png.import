@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bpv4mebjyp1bs"
-path="res://.godot/imported/panel_wood.png-2e4047f0ae3013966b836175b9858d3e.ctex"
+uid="uid://cym5127676tyk"
+path="res://.godot/imported/panel_ornate.png-1f25e316898665c3c2d6cfc253c64f87.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/ui/panel_wood.png"
-dest_files=["res://.godot/imported/panel_wood.png-2e4047f0ae3013966b836175b9858d3e.ctex"]
+source_file="res://art/ui/panel_ornate.png"
+dest_files=["res://.godot/imported/panel_ornate.png-1f25e316898665c3c2d6cfc253c64f87.ctex"]
 
 [params]
 

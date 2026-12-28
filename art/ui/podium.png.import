@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://4bydl3dgucg1"
-path="res://.godot/imported/panel_inset.png-f35f2c64f121033697ea9fa1ca68ed43.ctex"
+uid="uid://7cdf880o5y1a"
+path="res://.godot/imported/podium.png-37c603657f6e192edd4d70b91a22fea7.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://art/ui/panel_inset.png"
-dest_files=["res://.godot/imported/panel_inset.png-f35f2c64f121033697ea9fa1ca68ed43.ctex"]
+source_file="res://art/ui/podium.png"
+dest_files=["res://.godot/imported/podium.png-37c603657f6e192edd4d70b91a22fea7.ctex"]
 
 [params]
 

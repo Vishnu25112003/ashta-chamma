@@ -137,3 +137,16 @@ The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockup
 - **Art.** `build_ui.py -- <project> room` also cuts `frames_sheet`, `match_icons_sheet` and `avatars_sheet`. `build_assets.py -- <project> board pawn` makes the cloth (grid drawn over `board_cloth.png`) and the pawn.
 - **Tests.** `tests/match_shot.gd` replaces `reactions_shot` and `face_shot`, which tested the 3D people.
 - **Credits.** The sheets, avatars, cloth and table picture were generated with ChatGPT for this project. The avatars are invented people.
+
+## Phase 12: fixes from the first phone test (2026-12-28)
+
+- **Portrait only.** On phones every screen is portrait, the match included (this replaces the landscape match). `main._layout_match()` places the match UI and `_aim_tall()` fits the board between the player panels. A wide PC window keeps the wide layout.
+- **Bottom bar.** Taller, with space above the tabs, so the open tab stays inside the bar.
+- **Automatic moves.** `GameState.forced_move()`: with no pawn to choose, the game moves by itself, also with several throws waiting. When all pawns are at the start, the first pawn takes all the throws of that turn.
+- **Way inside.** After a capture, pawns go from the outer ring straight up onto the X square, pass the other three X squares, then the inner ring and the centre. Online players and the server need the same version.
+
+## Phase 13: one style everywhere (2026-12-28)
+
+- **Results.** Full screen: `main._podium()` (carved podium, crown), `_result_row()` per player (own row gold), `_earnings_row()`, big buttons. Design: `docs/mockups/chatgpt_v2/results.png`.
+- **Panels.** `UIKit.panel()` is the carved gold frame, `title_plaque()` the title, `row_box()` the gold-edged bar used for table rows, records, shop cards and daily rewards. The folded ribbon and the plain brown panels are gone.
+- **Credits.** `results_sheet.png` and `state_icons_sheet.png` in `art/source/chatgpt/` were generated with ChatGPT for this game; `build_ui.py -- <project> room` cuts them (`PARTS`).

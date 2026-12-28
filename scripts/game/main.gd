@@ -10,9 +10,11 @@ const SEAT_NAMES: Array[String] = ["Blue", "Green", "Red", "Yellow"]
 const SEAT_DIRS: Array[Vector3] = [Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)]
 const PAWN_RADIUS := 0.2  # of the model's foot; a pawn alone on its square is drawn larger
 const BOARD_Y := 0.03
-const PAD_POS := Vector3(-6.0, 0, 0.4)  # throwing pad beside the board, as seen by the player at the bottom
+const PAD_POS := Vector3(-6.0, 0, 0.4)  # wide layout: throwing pad beside the board, as seen by the player at the bottom
 const PAD_SCALE := 1.65     # pad and shells are drawn larger than life so throws are easy to read
-const PAD_TOP := 0.11 * PAD_SCALE
+const PAD_SCALE_TALL := 1.35
+const PAD_TOP := 0.11       # height of the felt, before scaling
+const BOARD_HALF := 4.35    # half the cloth's width, border included
 const CHAT_LINES: Array[String] = ["Ashta!", "Chamma!", "Nice move!", "Oops!", "Hurry up!", "Good luck!", "Well played!", "Ha ha!"]
 
 var state: GameState
@@ -51,15 +53,17 @@ var menu_panel: Control
 var home: HomeUI
 var game_mode := "practice"   # practice (vs Computer / Pass & Play), friends, arena
 var game_arena := 0
-var over_panel: PanelContainer
+var over_panel: Control
 var over_list: Label
 var bottom_bar: Control
 var ui_root: Control
 var chat_menu: GridContainer
-var tools_box: Control
+var tools_box: BoxContainer
 var chat_last := -100.0
 var paused := false
-var in_match := false  # the match is played in landscape, everything before it in portrait
+var pad_at := PAD_POS     # where the pad is in this layout
+var pad_scale := PAD_SCALE
+var auto_pawn := -1       # pawn being moved automatically this turn
 var pause_panel: Control
 var top_bar: Control
 var lobby_name: Control
@@ -74,7 +78,6 @@ var lobby_code: Control  # plaque
 var lobby_list: Label
 var add_bot_btn: Button
 var start_btn: Button
-var over_button: Button
 var lan_list: VBoxContainer
 var lan_ip_edit: LineEdit
 var lobby_title: Label
@@ -107,14 +110,13 @@ func _ready() -> void:
 	Net.lan_games_changed.connect(_on_lan_games)
 	Net.chat_received.connect(_show_chat)
 	get_window().size_changed.connect(func() -> void:
-		UIKit.fit_window(get_window(), in_match)
-		_aim_camera())
-	UIKit.fit_window(get_window(), false)
+		UIKit.fit_window(get_window())
+		_layout_match())
+	UIKit.fit_window(get_window())
 	_build_world()
 	_build_board()
 	_build_cowries()
 	_build_ui()
-	_aim_camera()
 	_show_menu()
 
 
@@ -180,7 +182,6 @@ func _build_world() -> void:
 	add_child(cam)
 
 	pad_node = _model("pad.glb")
-	pad_node.scale = Vector3.ONE * PAD_SCALE
 	add_child(pad_node)
 
 
@@ -196,7 +197,7 @@ func _view_basis() -> Basis:
 
 ## Centre of the felt surface of the cowrie pad.
 func _pad_pos() -> Vector3:
-	return _view_basis() * PAD_POS + Vector3(0, PAD_TOP, 0)
+	return _view_basis() * pad_at + Vector3(0, PAD_TOP * pad_scale, 0)
 
 
 func _cell_pos(c: Vector2i, y := BOARD_Y) -> Vector3:
@@ -301,7 +302,6 @@ func _build_pawns() -> void:
 func _build_cowries() -> void:
 	for i in GameRules.COWRIES:
 		var root := _model("cowrie.glb")  # flat side with the slit = face up
-		root.scale = Vector3.ONE * PAD_SCALE
 		root.visible = false
 		add_child(root)
 		cowries.append(root)
@@ -361,13 +361,43 @@ func _aim_camera() -> void:
 		return
 	var turn := _view_basis()
 	var size := get_viewport().get_visible_rect().size
-	var target := Vector3(0, 0, 0.15)
-	var from := Vector3(0, 11.6, 3.9) * maxf(1.0, 16.0 / 9.0 * size.y / size.x)  # narrow windows: step back
-	if lucky_active:
-		target = PAD_POS
-		from = PAD_POS + Vector3(0, 6.6, 2.4)
-	cam.global_transform = Transform3D(Basis(), turn * from).looking_at(turn * target, Vector3.UP)
-	pad_node.position = _pad_pos() - Vector3(0, PAD_TOP, 0)
+	cam.v_offset = 0.0
+	pad_at = PAD_POS
+	pad_scale = PAD_SCALE
+	if UIKit.wide or lucky_active:
+		var target := Vector3(0, 0, 0.15)
+		var from := Vector3(0, 11.6, 3.9) * maxf(1.0, 16.0 / 9.0 * size.y / size.x)  # narrow windows: step back
+		if lucky_active:
+			target = PAD_POS
+			from = PAD_POS + Vector3(0, 6.6, 2.4) * (1.0 if UIKit.wide else 1.15)
+		cam.global_transform = Transform3D(Basis(), turn * from).looking_at(turn * target, Vector3.UP)
+	else:
+		_aim_tall(turn, size)
+	pad_node.position = _pad_pos() - Vector3(0, PAD_TOP * pad_scale, 0)
+	pad_node.scale = Vector3.ONE * pad_scale
+	for c in cowries:
+		c.scale = Vector3.ONE * pad_scale
+
+
+## Portrait: fits the board between the upper and lower player panels, with the pad under it.
+func _aim_tall(turn: Basis, size: Vector2) -> void:
+	var inset := home._safe_insets()
+	var top: float = inset[0] + TALL_TOP + PANEL_SIZE.y + 12
+	var bottom: float = size.y - inset[1] - TALL_BOTTOM - PANEL_SIZE.y - 12
+	var focal := size.y / 2 / tan(deg_to_rad(cam.fov / 2))
+	var dist := 20.0
+	pad_scale = PAD_SCALE_TALL
+	for i in 6:  # size and position depend on each other: settles in a few rounds
+		cam.global_transform = Transform3D(Basis(), turn * Vector3(0, 11.6, 3.2).normalized() * dist).looking_at(Vector3.ZERO, turn * Vector3.FORWARD)
+		var left := cam.unproject_position(turn * Vector3(-BOARD_HALF, 0, BOARD_HALF))
+		var right := cam.unproject_position(turn * Vector3(BOARD_HALF, 0, BOARD_HALF))
+		var far := cam.unproject_position(turn * Vector3(0, 0, -BOARD_HALF))
+		cam.v_offset += ((top + bottom) / 2 - (far.y + left.y) / 2) * dist / focal
+		dist *= maxf((right.x - left.x) / (size.x - 12), (left.y - far.y) / (bottom - top))
+	var spot := Vector2(size.x * 0.35, size.y - inset[1] - TALL_BOTTOM + 8 + THROW_SIZE / 2)
+	var ray := cam.project_ray_normal(spot)
+	var from := cam.project_ray_origin(spot)
+	pad_at = turn.inverse() * (from - ray * from.y / ray.y)
 
 
 # ---------------------------------------------------------------- game flow
@@ -463,7 +493,8 @@ func _begin(new_state: GameState) -> void:
 			return  # left, or the connection dropped, meanwhile
 		versus.queue_free()
 		versus = null
-	_set_match(true)
+	auto_pawn = -1
+	_layout_match()
 	_build_pawns()
 	_layout_pawns(false)
 	for c in cowries:
@@ -554,8 +585,9 @@ func _bot_act() -> void:
 		_enqueue(state.move(m["pawn"], m["roll_index"]), {})
 
 
-## Only one possible move with one throw left: play it for the player.
+## No pawn to choose (see GameState.forced_move): play the move for the player.
 func _auto_move(m: Dictionary) -> void:
+	auto_pawn = m["pawn"]
 	var expected := action_seq
 	await get_tree().create_timer(0.35).timeout
 	if state != null and action_seq == expected and not busy and not awaiting and state.phase == GameState.Phase.MOVE:
@@ -763,13 +795,14 @@ func _after_action() -> void:
 		if mine:
 			_show_marks()
 			hint_label.text = "%s: tap a glowing pawn to move" % ("Your turn" if you else who)
-			var lm := state.legal_moves()
-			if lm.size() == 1 and state.rolls.size() == 1:
-				_auto_move(lm[0])
+			var forced := state.forced_move(auto_pawn)
+			if not forced.is_empty():
+				_auto_move(forced)
 		else:
 			hint_label.text = "%s is choosing a move..." % who
 		_set_throw_enabled(false)
 	else:
+		auto_pawn = -1
 		_clear_marks()
 		if mine:
 			hint_label.text = "%s: throw the cowries%s" % ["Your turn" if you else who, "" if OS.has_feature("mobile") else " (Space)"]
@@ -794,7 +827,7 @@ func _animate_cowries(seat: int, ups: int) -> void:
 		var start := hand + Vector3(randf_range(-0.15, 0.15), 0, randf_range(-0.15, 0.15))
 		# Land on this player's own pad, spread out so the shells don't overlap.
 		var ang := TAU * (i + randf_range(-0.2, 0.2)) / cowries.size()
-		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.28, 0.46) + Vector3(0, 0.085 if faces[i] else 0.04, 0)) * PAD_SCALE
+		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.28, 0.46) + Vector3(0, 0.085 if faces[i] else 0.04, 0)) * pad_scale
 		var end_rot := Vector3(0.0 if faces[i] else PI, randf() * TAU, 0)
 		var start_rot := end_rot + Vector3(TAU * 3, TAU, TAU * 2)
 		cw.position = start
@@ -928,22 +961,19 @@ func _build_ui() -> void:
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(top)
 	top_bar = top
-	for preset in [Control.PRESET_BOTTOM_LEFT, Control.PRESET_BOTTOM_RIGHT, Control.PRESET_TOP_RIGHT, Control.PRESET_TOP_LEFT]:
+	for i in 4:
 		var corner := Control.new()
 		corner.custom_minimum_size = PANEL_SIZE
 		corner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		corner.set_anchors_and_offsets_preset(preset, Control.PRESET_MODE_MINSIZE, 16)
 		top.add_child(corner)
 		corners.append(corner)
 	pot_plaque = UIKit.plaque("", Vector2(310, 74), 32)
-	pot_plaque.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 8)
 	top.add_child(pot_plaque)
 
 	var bottom := HBoxContainer.new()  # hint, then the throws you can use
 	bottom.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	bottom.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	bottom.offset_bottom = -12
 	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
 	bottom.add_theme_constant_override("separation", 10)
 	var hud := Control.new()  # bottom HUD: centre bar + throw button in the corner
@@ -952,9 +982,7 @@ func _build_ui() -> void:
 	root.add_child(hud)
 	hud.add_child(bottom)
 	bottom_bar = hud
-	var throw_box := _build_throw_button()
-	throw_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_MINSIZE, 70)
-	hud.add_child(throw_box)
+	hud.add_child(_build_throw_button())
 
 	hint_label = UIKit.label("", 21, UIKit.CREAM, 4)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -973,24 +1001,20 @@ func _build_ui() -> void:
 
 	timer_bar = ProgressBar.new()  # kept for its value; the HUD shows the ring on the player card
 
-	# Left: quick chat and pause
-	var tools := VBoxContainer.new()
-	tools.add_theme_constant_override("separation", 14)
+	# Quick chat and pause
+	var tools := BoxContainer.new()
+	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(tools)
 	for e in [["chat", "Quick chat", _toggle_chat], ["pause", "Pause", _open_pause]]:
 		var b := UIKit.round_button(e[0], 78)
 		b.tooltip_text = e[1]
 		b.pressed.connect(e[2])
 		tools.add_child(b)
-	tools.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE, 26)
 	tools_box = tools
 	chat_menu = GridContainer.new()
 	chat_menu.columns = 2
 	chat_menu.add_theme_constant_override("h_separation", 8)
 	chat_menu.add_theme_constant_override("v_separation", 8)
-	chat_menu.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	chat_menu.grow_vertical = Control.GROW_DIRECTION_BOTH
-	chat_menu.offset_left = 118
 	chat_menu.visible = false
 	hud.add_child(chat_menu)
 	for i in CHAT_LINES.size():
@@ -1005,6 +1029,7 @@ func _build_ui() -> void:
 	banner.offset_top = -160
 	banner.offset_bottom = -80
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	banner.add_theme_font_size_override("font_size", 46)
 	banner.add_theme_constant_override("outline_size", 14)
 	banner.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
@@ -1064,30 +1089,56 @@ func _build_ui() -> void:
 	lobby_buttons.add_child(leave)
 
 	# Results (filled in by _show_game_over)
-	over_panel = UIKit.panel("wood", Vector4(34, 22, 34, 28))
-	over_panel.set_anchors_preset(Control.PRESET_CENTER)
-	over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	over_panel.custom_minimum_size.x = 860
+	over_panel = UIKit.backdrop()
 	over_panel.visible = false
 	root.add_child(over_panel)
 	over_list = Label.new()  # plain ranking text (tests and logs)
-	over_button = UIKit.button("Home", "wood", Vector2(220, 66), 24, "home")
-	over_button.pressed.connect(_leave_online)
 
 
-## Turns the phone: landscape for the match, portrait for the menus. A PC window keeps its shape.
-func _set_match(on: bool) -> void:
-	in_match = on
-	if OS.has_feature("mobile"):
-		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE if on else DisplayServer.SCREEN_PORTRAIT)
-	UIKit.fit_window(get_window(), on)
+const TALL_TOP := 98.0      # portrait: space above the upper player panels (pot, chat and pause)
+const TALL_BOTTOM := 290.0  # portrait: space under the lower player panels (pad, THROW, hint)
+
+## Places the match UI. Wide: panels in the corners, tools left, THROW right. Portrait, from the top:
+## chat / pot / pause, two panels, board, two panels, pad and THROW, hint.
+func _layout_match() -> void:
+	if home == null:
+		return  # still building
+	var tall := not UIKit.wide
+	var inset := home._safe_insets()
+	var presets := [Control.PRESET_BOTTOM_LEFT, Control.PRESET_BOTTOM_RIGHT, Control.PRESET_TOP_RIGHT, Control.PRESET_TOP_LEFT]
+	for i in 4:
+		_place(corners[i], presets[i], 16, (-(inset[1] + TALL_BOTTOM - 16) if i < 2 else inset[0] + TALL_TOP - 16) if tall else 0.0)
+	_place(pot_plaque, Control.PRESET_CENTER_TOP, 8, inset[0] if tall else 0)
+	var throw_box: Control = throw_button.get_parent()
+	if not tall:
+		_place(throw_box, Control.PRESET_CENTER_RIGHT, 70)
+	elif lucky_active:
+		_place(throw_box, Control.PRESET_CENTER_BOTTOM, 90, -inset[1])
+	else:
+		_place(throw_box, Control.PRESET_BOTTOM_RIGHT, 40, -inset[1] - 46)
+	(hint_label.get_parent() as Control).offset_bottom = -12 - (inset[1] if tall else 0)
+	tools_box.vertical = not tall
+	if tall:  # one button at each end of the top row
+		tools_box.add_theme_constant_override("separation", roundi(get_viewport().get_visible_rect().size.x - 40 - 2 * 78))
+		_place(tools_box, Control.PRESET_TOP_LEFT, 20, inset[0] - 10)
+		_place(chat_menu, Control.PRESET_TOP_LEFT, 20, inset[0] + TALL_TOP - 20)
+	else:
+		tools_box.add_theme_constant_override("separation", 14)
+		_place(tools_box, Control.PRESET_CENTER_LEFT, 26)
+		_place(chat_menu, Control.PRESET_CENTER_LEFT, 118)
+	banner.custom_minimum_size.x = UIKit.fit(1100)
 	_aim_camera()
+
+
+func _place(c: Control, preset: Control.LayoutPreset, margin: int, down := 0.0) -> void:
+	c.set_anchors_and_offsets_preset(preset, Control.PRESET_MODE_MINSIZE, margin)
+	c.offset_top += down
+	c.offset_bottom += down
 
 
 func _show_menu() -> void:
 	state = null
-	_set_match(false)
+	_layout_match()
 	Net.stop_lan_search()
 	for c in cowries:
 		c.visible = false
@@ -1339,45 +1390,54 @@ func _show_game_over() -> void:
 	chat_menu.visible = false
 	_close_pause()
 	for ch in over_panel.get_children():
-		if ch != over_list and ch != over_button:
-			ch.queue_free()
-	if over_button.get_parent():
-		over_button.get_parent().remove_child(over_button)
+		ch.queue_free()
+	var wide := UIKit.wide
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 12)
+	v.set_anchors_preset(Control.PRESET_FULL_RECT)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 10 if wide else 22)
 	over_panel.add_child(v)
 	var won := state.seats.has(me) and state.rank[me] == 1
-	v.add_child(_ribbon("You won!" if won else "Results", 400, 36))
-	# Podium: 2nd, 1st, 3rd (1st raised), then everyone else
-	var pod := HBoxContainer.new()
-	pod.alignment = BoxContainer.ALIGNMENT_CENTER
-	pod.add_theme_constant_override("separation", 18)
-	v.add_child(pod)
-	var by_rank := {}
-	for s: int in state.seats:
-		by_rank[state.rank[s]] = s
-	for r in [2, 1, 3, 4]:
-		if by_rank.has(r):
-			pod.add_child(_podium_place(by_rank[r], r, me))
-	for s: int in state.seats:
-		if state.rank[s] == 0:
-			pod.add_child(_podium_place(s, 0, me))
+	v.add_child(UIKit.plaque("You won!" if won else "Results", Vector2(430, 100) if wide else Vector2(540, 128), 40 if wide else 50, true))
+	var body := BoxContainer.new()  # wide: podium beside the table; portrait: above it
+	body.vertical = not wide
+	body.alignment = BoxContainer.ALIGNMENT_CENTER
+	body.add_theme_constant_override("separation", 24)
+	v.add_child(body)
+	body.add_child(_podium(560 if wide else 640))
+	var table := VBoxContainer.new()
+	table.alignment = BoxContainer.ALIGNMENT_CENTER
+	table.add_theme_constant_override("separation", 10)
+	table.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	table.custom_minimum_size.x = UIKit.fit(680) if not wide else 640.0
+	body.add_child(table)
+	for i in order.size():
+		var row := _result_row(order[i], order[i] == me)
+		table.add_child(row)
+		row.modulate.a = 0.0  # the rows appear one after the other
+		var tw := row.create_tween()
+		tw.tween_interval(0.35 + 0.14 * i)
+		tw.tween_callback(UIKit.pop_in.bind(row, 0.25))
 	if not earned.is_empty():
-		v.add_child(_earnings_row(earned))
+		table.add_child(_earnings_row(earned))
 	var btns := HBoxContainer.new()
 	btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	btns.add_theme_constant_override("separation", 14)
+	btns.add_theme_constant_override("separation", 20)
 	v.add_child(btns)
+	var bs := Vector2(300, 84) if wide else Vector2(320, 100)
 	if game_mode != "friends":
-		var again := UIKit.button("Play again", "green", Vector2(260, 66), 26)
+		var again := UIKit.pill_button("Play again", "green", "", bs, 34)
 		again.pressed.connect(_play_again)
 		btns.add_child(again)
-	btns.add_child(over_button)
+	var to_home := UIKit.pill_button("Home", "maroon", "home", bs, 34)
+	to_home.pressed.connect(_leave_online)
+	btns.add_child(to_home)
+	over_panel.move_to_front()  # over chat bubbles that are still showing
 	over_panel.visible = true
-	UIKit.pop_in(over_panel, 0.3)
 	if not earned.is_empty() and not earned["levels"].is_empty():
 		await get_tree().create_timer(1.6).timeout
-		_level_up_popup(earned)
+		if over_panel.visible:
+			_level_up_popup(earned)
 
 
 func _play_again() -> void:
@@ -1391,54 +1451,93 @@ func _play_again() -> void:
 		_start_game(last_local[0], last_local[1])
 
 
-func _podium_place(s: int, r: int, me: int) -> Control:
-	var col := VBoxContainer.new()
-	col.alignment = BoxContainer.ALIGNMENT_END
-	col.add_theme_constant_override("separation", 2)
-	var big := r == 1
-	if r >= 1 and r <= 3:
-		var medal := UIKit.icon(["medal_gold", "medal_silver", "medal_bronze"][r - 1], 54 if big else 44)
-		medal.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		col.add_child(medal)
-	var av := UIKit.avatar(seat_avatar.get(s, s), 118 if big else 92, SEAT_COLORS[s].darkened(0.45))
-	av.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(av)
-	var n := UIKit.label(seat_names[s] + (" (you)" if s == me and seat_names[s] != "You" and (online or not bot_seats.is_empty()) else ""), 20, SEAT_COLORS[s].lightened(0.35))
-	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(n)
-	var step := PanelContainer.new()  # the podium block
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = UIKit.RUBY if r == 1 else Color(UIKit.WELL, 0.95)
-	sb.border_color = UIKit.GOLD if r == 1 else Color("#8a6a3a")
-	sb.set_border_width_all(2)
-	sb.corner_radius_top_left = 10
-	sb.corner_radius_top_right = 10
-	sb.set_content_margin_all(6)
-	step.add_theme_stylebox_override("panel", sb)
-	step.custom_minimum_size = Vector2(170, [0, 70, 46, 30, 22][clampi(r, 0, 4)] + 10)
-	var sv := VBoxContainer.new()
-	sv.alignment = BoxContainer.ALIGNMENT_CENTER
-	step.add_child(sv)
-	var rl := UIKit.label(_ordinal(r) if r > 0 else "Out", 26 if big else 22, UIKit.GOLD if r == 1 else UIKit.CREAM, 5)
-	rl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sv.add_child(rl)
-	if game_mode == "arena" and r >= 1 and r <= 3:
-		var pr := UIKit.label("+%s" % UIKit.format_coins(Profile.prize(game_arena, r)), 18, UIKit.GOLD, 4)
-		pr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		sv.add_child(pr)
-	col.add_child(step)
-	return col
+## Carved podium, `width` wide, with the first three players standing on it.
+func _podium(width: float) -> Control:
+	var pic := UIKit.tex("podium")
+	var box := Control.new()
+	var big := width * 0.32
+	var top := big * 1.22  # room for the winner's portrait and crown
+	box.custom_minimum_size = Vector2(width, top + width * pic.get_height() / pic.get_width())
+	box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var steps := TextureRect.new()
+	steps.texture = pic
+	steps.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	steps.position.y = top
+	steps.size = Vector2(width, box.custom_minimum_size.y - top)
+	box.add_child(steps)
+	for s: int in state.seats:
+		var r: int = state.rank[s]
+		if r < 1 or r > 3:
+			continue
+		var side := big if r == 1 else big * 0.84
+		var foot: Vector2 = [Vector2(0.508, 0.03), Vector2(0.19, 0.115), Vector2(0.818, 0.14)][r - 1] * width  # middle of the velvet
+		var av := UIKit.avatar(seat_avatar.get(s, s), side, SEAT_COLORS[s].darkened(0.35), "ring_ornate")
+		av.position = Vector2(foot.x - side / 2, top + foot.y - side)
+		av.size = av.custom_minimum_size
+		box.add_child(av)
+		if r == 1:
+			var crown := UIKit.icon("res://art/ui/crown.png", side * 0.5)
+			crown.position = Vector2(side * 0.25, -side * 0.31)
+			crown.size = crown.custom_minimum_size
+			av.add_child(crown)
+		av.modulate.a = 0.0
+		var tw := av.create_tween()
+		tw.tween_interval([0.5, 0.3, 0.1][r - 1])  # 3rd, 2nd, then the winner
+		tw.tween_callback(UIKit.pop_in.bind(av, 0.3))
+	return box
+
+
+## One line of the results table: place, portrait, name, pawns home and, in an arena, coins won.
+func _result_row(s: int, mine: bool) -> Control:
+	var h := 76.0 if UIKit.wide else 92.0
+	var r: int = state.rank[s]
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UIKit.row_box(mine, Vector4(18, 5, 20, 7)))
+	p.custom_minimum_size.y = h
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	p.add_child(row)
+	if r > 0:
+		row.add_child(UIKit.icon(["medal_gold", "medal_silver", "medal_bronze", "rank_4"][r - 1], h * 0.68))
+	else:
+		var out := UIKit.label("Out", 24, UIKit.BAD, 5)
+		out.custom_minimum_size.x = h * 0.68
+		out.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		row.add_child(out)
+	var av := UIKit.avatar(seat_avatar.get(s, s), h * 0.8, SEAT_COLORS[s].darkened(0.35))
+	av.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(av)
+	var n := UIKit.label(seat_names[s], 27, UIKit.CREAM, 6)
+	n.add_theme_font_override("font", UIKit.font(800))
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(n)
+	row.add_child(UIKit.gold_line(h * 0.5))
+	var pawn := UIKit.icon("pawn_white", h * 0.5)
+	pawn.modulate = SEAT_COLORS[s].lightened(0.2)
+	row.add_child(pawn)
+	row.add_child(UIKit.label("%d/%d" % [state.pawns[s].count(BoardPath.LAST), GameRules.PAWNS_PER_PLAYER], 26, UIKit.CREAM, 5))
+	if game_mode == "arena":
+		row.add_child(UIKit.gold_line(h * 0.5))
+		row.add_child(UIKit.icon("coin", h * 0.46))
+		var won: int = Profile.prize(game_arena, r)
+		var c := UIKit.label("+%s" % UIKit.format_coins(won) if won > 0 else "0", 28, UIKit.GOLD, 6)
+		c.custom_minimum_size.x = 96
+		row.add_child(c)
+	return p
 
 
 ## Your coins and XP from this game, with the XP bar filling up.
 func _earnings_row(e: Dictionary) -> Control:
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", UIKit.dark_box(0.85, 16, UIKit.FRAME))
+	p.add_theme_stylebox_override("panel", UIKit.row_box(false, Vector4(18, 8, 18, 10)))
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 14)
 	p.add_child(h)
-	var coin_icon := UIKit.icon("coin", 44)
+	var coin_icon := UIKit.icon("coin_pile", 62)
 	h.add_child(coin_icon)
 	var coins := UIKit.label("+0", 30, UIKit.GOLD, 6)
 	coins.custom_minimum_size.x = 120
@@ -1447,8 +1546,8 @@ func _earnings_row(e: Dictionary) -> Control:
 	coins.visible = game_mode == "arena"
 	var tw := coins.create_tween()
 	tw.tween_method(func(x: float) -> void: coins.text = "+" + UIKit.format_coins(roundi(x)), 0.0, float(e["coins"]), 1.0)
-	h.add_child(UIKit.level_badge(e["level_before"], 44))
-	var xb := UIKit.bar("bar_xp", 280, 22)
+	h.add_child(UIKit.level_badge(e["level_before"], 60))
+	var xb := UIKit.bar("bar_xp", 170, 24)
 	xb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	xb.max_value = Profile.xp_needed(e["level_before"])
 	xb.value = e["xp_before"]
@@ -1459,7 +1558,7 @@ func _earnings_row(e: Dictionary) -> Control:
 	tw2.tween_property(xb, "value", target, 1.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	h.add_child(UIKit.label("+%d XP" % e["xp"], 26, UIKit.GOOD, 5))
 	if game_mode == "practice":
-		h.add_child(UIKit.label("(practice: half XP)", 16, UIKit.MUTED, 3))
+		h.add_child(UIKit.label("(practice: half XP)", 19, UIKit.MUTED, 4))
 	return p
 
 
@@ -1468,7 +1567,7 @@ func _level_up_popup(e: Dictionary) -> void:
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_root.add_child(dim)
-	var p := UIKit.panel("felt", Vector4(40, 26, 40, 30))
+	var p := UIKit.panel(Vector4(44, 34, 44, 44))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1477,8 +1576,8 @@ func _level_up_popup(e: Dictionary) -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	p.add_child(v)
-	v.add_child(_ribbon("LEVEL UP!", 400, 38))
-	var badge := UIKit.level_badge(e["levels"].back(), 120)
+	v.add_child(UIKit.plaque("LEVEL UP!", Vector2(440, 118), 40, true))
+	var badge := UIKit.level_badge(e["levels"].back(), 170)
 	badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	v.add_child(badge)
 	if e["unlocks"].is_empty():
@@ -1491,13 +1590,12 @@ func _level_up_popup(e: Dictionary) -> void:
 			var l := UIKit.label(line, 24, UIKit.GOLD, 5)
 			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			v.add_child(l)
-	var ok := UIKit.button("Great!", "gold", Vector2(220, 64), 26)
-	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var ok := UIKit.pill_button("Great!", "green", "", Vector2(280, 84), 32)
 	ok.pressed.connect(dim.queue_free)
 	v.add_child(ok)
 	UIKit.pop_in(p, 0.35)
 	var spin := badge.create_tween().set_loops(3)
-	badge.pivot_offset = Vector2(60, 60)
+	badge.pivot_offset = Vector2(85, 85)
 	spin.tween_property(badge, "scale", Vector2.ONE * 1.15, 0.25)
 	spin.tween_property(badge, "scale", Vector2.ONE, 0.25)
 
@@ -1687,7 +1785,7 @@ func start_lucky_throw() -> void:
 		return
 	lucky_active = true
 	home.visible = false
-	_aim_camera()
+	_layout_match()
 	for c in cowries:
 		c.visible = false
 	bottom_bar.visible = true
@@ -1695,7 +1793,6 @@ func start_lucky_throw() -> void:
 	board_node.get_parent().visible = false
 	timer_bar.visible = false
 	chips_box.visible = false
-	(hint_label.get_parent() as Control).offset_bottom = -16 if UIKit.wide else -190  # above the buttons in portrait
 	hint_label.text = "Your Lucky Throw! Ashta (all down) wins 500 coins"
 	_set_throw_enabled(true)
 
@@ -1712,7 +1809,6 @@ func _lucky_go() -> void:
 	var what: String = {8: "ASHTA!", 4: "CHAMMA!"}.get(value, "%d up" % value)
 	await _show_banner("%s  +%d coins" % [what, got], Color("#ffd35c"), 1.4)
 	bottom_bar.visible = false
-	(hint_label.get_parent() as Control).offset_bottom = -16
 	timer_bar.visible = true
 	chips_box.visible = true
 	lucky_active = false
@@ -1721,12 +1817,6 @@ func _lucky_go() -> void:
 	_show_menu()
 	if got > 0:
 		home.coin_burst(home._lucky_tile["button"], got)
-
-
-func _ribbon(text: String, width: float, size: int) -> Control:
-	var r := UIKit.ribbon(text, width, size)
-	r.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	return r
 
 
 func _on_dialog_closed() -> void:
@@ -1855,7 +1945,7 @@ func _open_pause() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui_root.add_child(dim)
 	pause_panel = dim
-	var p := UIKit.panel("wood", Vector4(34, 24, 34, 30))
+	var p := UIKit.panel(Vector4(40, 32, 40, 42))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -1864,13 +1954,13 @@ func _open_pause() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	p.add_child(v)
-	v.add_child(_ribbon("Paused" if paused else "Menu", 320, 32))
+	v.add_child(UIKit.title_plaque("Paused" if paused else "Menu", 380, 36))
 	if online:
 		var n := UIKit.label("Online games keep going while this menu is open.", 17, UIKit.MUTED, 3)
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(n)
-	var resume := UIKit.button("Resume", "green", Vector2(0, 66), 26)
+	var resume := UIKit.pill_button("Resume", "green", "", Vector2(400, 84), 32)
 	resume.pressed.connect(_close_pause)
 	v.add_child(resume)
 	var gr := HBoxContainer.new()
@@ -1886,10 +1976,11 @@ func _open_pause() -> void:
 			_close_pause()
 			_open_pause())
 		gr.add_child(b)
-	var leave := UIKit.button("Leave game", "red", Vector2(0, 62), 24)
+	var leave := UIKit.pill_button("Leave game", "red", "", Vector2(400, 84), 28)
 	leave.pressed.connect(func() -> void:
-		if leave.text == "Leave game":
-			leave.text = "Tap again to leave" + (" (fee is lost)" if game_mode == "arena" else "")
+		var lt: Label = leave.find_child("Text", true, false)
+		if lt.text == "Leave game":
+			lt.text = "Tap again to leave" + ("\n(fee is lost)" if game_mode == "arena" else "")
 			return
 		_close_pause()
 		_leave_online())

@@ -517,40 +517,6 @@ def build_throw_button():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT_BLEND, "throw_button.blend"))
     print("RENDERED", out)
 
-    # Item previews for the shop: one shell (face up) and a corner of the board cloth.
-    sc.render.resolution_x = sc.render.resolution_y = 192
-    for o in sc.objects:
-        if o.type == "MESH":
-            o.hide_render = o is not shell
-    shell.location = (0, 0, 0)
-    shell.rotation_euler = (math.radians(-25), 0, math.radians(35))
-    cam_data.ortho_scale = 0.7
-    sc.render.filepath = os.path.join(PROJECT, "art", "ui", "cowrie_icon.png")
-    bpy.ops.render.render(write_still=True)
-    shell.hide_render = True
-    cloth_img = bpy.data.images.load(os.path.join(PROJECT, "art", "textures", "board_cloth.png"))
-    cm = bpy.data.materials.new("ClothIcon")
-    cm.use_nodes = True
-    cb = next(n for n in cm.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    cb.inputs["Roughness"].default_value = 0.9
-    ct = cm.node_tree.nodes.new("ShaderNodeTexImage")
-    ct.image = cloth_img
-    cm.node_tree.links.new(ct.outputs["Color"], cb.inputs["Base Color"])
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=24, y_subdivisions=24, size=1.0)
-    cl = bpy.context.active_object
-    for v in cl.data.vertices:  # a soft fold across one corner
-        v.co.z = 0.05 * math.sin(v.co.x * 6 + v.co.y * 3) * max(0.0, v.co.x + v.co.y)
-    uv = cl.data.uv_layers.active.data
-    for loop in cl.data.loops:  # show the top-left corner of the printed board (border + X)
-        x, y = uv[loop.index].uv
-        uv[loop.index].uv = (x * 0.45, 0.55 + y * 0.45)
-    cl.data.materials.append(cm)
-    cl.rotation_euler = (math.radians(-35), 0, math.radians(20))
-    cam_data.ortho_scale = 1.5
-    sc.render.filepath = os.path.join(PROJECT, "art", "ui", "cloth_icon.png")
-    bpy.ops.render.render(write_still=True)
-    print("RENDERED item icons")
-
 
 # Board layout (must match BoardPath in Godot): 7x7 squares of 1 unit, centred.
 BOARD_CLOTH = 8.6   # cloth size; the grid itself is 7 x 7

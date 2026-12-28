@@ -10,7 +10,7 @@ const TESTS := [
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
-	"test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop",
+	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop",
 ]
 
 
@@ -24,6 +24,32 @@ func test_snapshot_roundtrip() -> bool:
 	var h := GameState.from_dict(bytes_to_var(bytes))
 	eq(h.to_dict(), g.to_dict(), "snapshot survives encode/decode")
 	eq(h.legal_moves().size(), g.legal_moves().size(), "same legal moves after restore")
+	return true
+
+
+func test_forced_move() -> bool:
+	var g := new_game()
+	eq(g.forced_move(), {}, "nothing to move before the throw")
+	g.apply_throw(0)
+	g.apply_throw(1)  # 8 and 1 waiting, all pawns still at the start
+	var a := g.forced_move()
+	eq(a.is_empty(), false, "all pawns together: moves by itself with two throws waiting")
+	g.move(a["pawn"], a["roll_index"])
+	eq(g.forced_move(), {}, "two different pawns could move: a choice")
+	var b := g.forced_move(a["pawn"])
+	eq(b["pawn"], a["pawn"], "the same pawn goes on")
+	g.move(b["pawn"], b["roll_index"])
+	eq([g.pawns[0], g.current], [[9, 0, 0, 0] as Array[int], 1], "both throws spent on one pawn")
+	g = new_game()
+	g.has_captured[0] = true
+	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, 30, BoardPath.LAST] as Array[int]
+	g.apply_throw(4)
+	g.apply_throw(2)
+	eq(g.forced_move()["pawn"], 2, "only one pawn left: moves by itself")
+	g = new_game()
+	g.pawns[0][0] = 5
+	g.apply_throw(2)
+	eq(g.forced_move(), {}, "a pawn out and pawns at the start: the player chooses")
 	return true
 
 
@@ -163,25 +189,29 @@ func new_game(seats: Array[int] = [0, 1, 2, 3]) -> GameState:
 
 func test_path_shape() -> bool:
 	var p := BoardPath.path(0)
-	eq(p.size(), 49, "path length")
+	eq(p.size(), 47, "path length")
 	var uniq := {}
 	for c in p:
 		uniq[c] = true
-	eq(uniq.size(), 49, "path visits every cell once")
+	eq(uniq.size(), 47, "path visits no cell twice")
 	eq(p[0], Vector2i(3, 6), "start")
-	eq(p[23], Vector2i(2, 6), "last outer")
-	eq(p[24], Vector2i(2, 5), "first middle")
-	eq(p[39], Vector2i(3, 5), "last middle")
-	eq(p[40], Vector2i(3, 4), "first inner")
-	eq(p[47], Vector2i(2, 4), "last inner")
-	eq(p[48], Vector2i(3, 3), "centre")
+	eq(p[22], Vector2i(1, 6), "last outer: below the X box")
+	eq(p[23], Vector2i(1, 5), "goes inside straight up onto the X box")
+	eq([p[27], p[31], p[35]], [Vector2i(1, 1), Vector2i(5, 1), Vector2i(5, 5)], "then the other three X boxes")
+	eq(p[37], Vector2i(3, 5), "last middle")
+	eq(p[38], Vector2i(3, 4), "first inner")
+	eq(p[45], Vector2i(2, 4), "last inner")
+	eq(p[46], Vector2i(3, 3), "centre")
+	eq(p.size() - 1, BoardPath.LAST, "LAST is the centre")
+	for s in 4:
+		eq(BoardPath.is_safe(BoardPath.cell(s, BoardPath.OUTER_LEN)), true, "seat %d enters on an X box" % s)
 	var adjacent := true
 	for i in range(1, p.size() - 1):
 		var d: Vector2i = p[i] - p[i - 1]
 		if absi(d.x) + absi(d.y) != 1:
 			adjacent = false
 	eq(adjacent, true, "every ring step is to a neighbouring cell")
-	var last: Vector2i = p[48] - p[47]
+	var last: Vector2i = p[46] - p[45]
 	eq(absi(last.x) == 1 and absi(last.y) == 1, true, "final step into the centre is diagonal (along the centre X)")
 	return true
 
@@ -190,7 +220,7 @@ func test_path_rotation() -> bool:
 	eq(BoardPath.cell(1, 0), Vector2i(6, 3), "seat 1 start (right)")
 	eq(BoardPath.cell(2, 0), Vector2i(3, 0), "seat 2 start (top)")
 	eq(BoardPath.cell(3, 0), Vector2i(0, 3), "seat 3 start (left)")
-	eq(BoardPath.cell(1, 48), Vector2i(3, 3), "seat 1 ends in centre")
+	eq(BoardPath.cell(1, BoardPath.LAST), Vector2i(3, 3), "seat 1 ends in centre")
 	eq(BoardPath.cell(1, 1), Vector2i(6, 2), "seat 1 moves anti-clockwise (up)")
 	return true
 
@@ -250,7 +280,7 @@ func test_three_bonus_cancels() -> bool:
 
 func test_capture_gate() -> bool:
 	var g := new_game()
-	g.pawns[0][0] = 22
+	g.pawns[0][0] = 21
 	g.phase = GameState.Phase.MOVE
 	g.rolls = [3] as Array[int]
 	eq(g.can_move(0, 0, 3), false, "cannot enter middle ring without a capture")
@@ -293,7 +323,7 @@ func test_no_capture_on_safe() -> bool:
 func test_exact_home() -> bool:
 	var g := new_game()
 	g.has_captured[0] = true
-	g.pawns[0][0] = 46
+	g.pawns[0][0] = BoardPath.LAST - 2
 	eq(g.can_move(0, 0, 3), false, "overshooting the centre is not allowed")
 	eq(g.can_move(0, 0, 2), true, "exact throw reaches the centre")
 	g.apply_throw(2)
@@ -337,7 +367,7 @@ func test_timeout_lives() -> bool:
 func test_finish_and_game_over() -> bool:
 	var g := new_game([0, 1, 2] as Array[int])
 	g.has_captured[0] = true
-	g.pawns[0] = [48, 48, 48, 47] as Array[int]
+	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST - 1] as Array[int]
 	g.apply_throw(1)
 	var res := g.move(3, 0)
 	eq(has_event(res, "finished"), true, "finished event")
