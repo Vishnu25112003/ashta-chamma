@@ -12,7 +12,8 @@ const PAWN_RADIUS := 0.2  # of the model's foot; a pawn alone on its square is d
 const BOARD_Y := 0.03
 const PAD_POS := Vector3(-6.0, 0, 0.4)  # wide layout: throwing pad beside the board, as seen by the player at the bottom
 const PAD_SCALE := 1.65     # pad and shells are drawn larger than life so throws are easy to read
-const PAD_SCALE_TALL := 1.35
+const PAD_SCALE_TALL := 1.5
+const FOE_ROOM := 160.0     # portrait: height kept free above the board for the opponents' throws
 const PAD_TOP := 0.11       # height of the felt, before scaling
 const BOARD_HALF := 4.35    # half the cloth's width, border included
 const CHAT_LINES: Array[String] = ["Ashta!", "Chamma!", "Nice move!", "Oops!", "Hurry up!", "Good luck!", "Well played!", "Ha ha!"]
@@ -20,6 +21,7 @@ const CHAT_LINES: Array[String] = ["Ashta!", "Chamma!", "Nice move!", "Oops!", "
 var state: GameState
 var busy := false
 var selected_roll := 0
+var heard_turn := -1  # whose turn was last announced
 var time_left := 0.0
 var online := false
 var my_seat := -1
@@ -63,6 +65,8 @@ var chat_last := -100.0
 var paused := false
 var pad_at := PAD_POS     # where the pad is in this layout
 var pad_scale := PAD_SCALE
+var foe_pad: Node3D       # portrait: opponents throw here, at the top
+var foe_scale := 1.0
 var auto_pawn := -1       # pawn being moved automatically this turn
 var pause_panel: Control
 var top_bar: Control
@@ -70,7 +74,6 @@ var lobby_name: Control
 var lobby_names: Array[String] = []
 var lobby_buttons: BoxContainer
 var name_edit: LineEdit
-var server_edit: LineEdit
 var code_edit: LineEdit
 var status_label: Label
 var lobby_panel: Control
@@ -79,7 +82,7 @@ var lobby_list: Label
 var add_bot_btn: Button
 var start_btn: Button
 var lan_list: VBoxContainer
-var lan_ip_edit: LineEdit
+var lan_code_edit: LineEdit
 var lobby_title: Label
 var lobby_slots: VBoxContainer
 var lobby_spin := 0.0
@@ -154,6 +157,7 @@ func _build_world() -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("#ffe8cc")
 	e.ambient_light_energy = 0.35
+	ItemLooks.studio(e)
 	env.environment = e
 	world_env = e
 	add_child(env)
@@ -183,6 +187,8 @@ func _build_world() -> void:
 
 	pad_node = _model("pad.glb")
 	add_child(pad_node)
+	foe_pad = _model("pad.glb")
+	add_child(foe_pad)
 
 
 ## Seat 0-3 as this screen sees it: 0 = the bottom side (you, when playing online), then anti-clockwise.
@@ -286,15 +292,14 @@ func _build_pawns() -> void:
 	for ch in pawns_root.get_children():
 		ch.queue_free()
 	pawn_nodes.clear()
-	var model := _model("pawn.glb")
-	var mesh := (model.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
-	model.free()
+	var style: String = Profile.equipped("pawn")
+	var mesh := ItemLooks.pawn_mesh(style)
 	for s in state.seats:
-		var m := _pawn_material(SEAT_COLORS[s])
+		var mats := ItemLooks.pawn_materials(style, SEAT_COLORS[s])
 		for p in state.pawns[s].size():
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
-			mi.material_override = m
+			ItemLooks.dress_pawn(mi, mats)
 			pawns_root.add_child(mi)
 			pawn_nodes[Vector2i(s, p)] = mi
 
@@ -364,6 +369,7 @@ func _aim_camera() -> void:
 	cam.v_offset = 0.0
 	pad_at = PAD_POS
 	pad_scale = PAD_SCALE
+	foe_pad.visible = not UIKit.wide and not lucky_active
 	if UIKit.wide or lucky_active:
 		var target := Vector3(0, 0, 0.15)
 		var from := Vector3(0, 11.6, 3.9) * maxf(1.0, 16.0 / 9.0 * size.y / size.x)  # narrow windows: step back
@@ -382,7 +388,8 @@ func _aim_camera() -> void:
 ## Portrait: fits the board between the upper and lower player panels, with the pad under it.
 func _aim_tall(turn: Basis, size: Vector2) -> void:
 	var inset := home._safe_insets()
-	var top: float = inset[0] + TALL_TOP + PANEL_SIZE.y + 12
+	var panels_end: float = inset[0] + TALL_TOP + PANEL_SIZE.y
+	var top := panels_end + FOE_ROOM
 	var bottom: float = size.y - inset[1] - TALL_BOTTOM - PANEL_SIZE.y - 12
 	var focal := size.y / 2 / tan(deg_to_rad(cam.fov / 2))
 	var dist := 20.0
@@ -395,9 +402,26 @@ func _aim_tall(turn: Basis, size: Vector2) -> void:
 		cam.v_offset += ((top + bottom) / 2 - (far.y + left.y) / 2) * dist / focal
 		dist *= maxf((right.x - left.x) / (size.x - 12), (left.y - far.y) / (bottom - top))
 	var spot := Vector2(size.x * 0.35, size.y - inset[1] - TALL_BOTTOM + 8 + THROW_SIZE / 2)
+	pad_at = turn.inverse() * _table_at(spot)
+	# The opponents' pad fills the gap between their panels and the board.
+	var board_top := cam.unproject_position(turn * Vector3(0, 0, -BOARD_HALF)).y
+	var foe_spot := Vector2(size.x / 2, (panels_end + board_top) / 2)
+	foe_pad.position = _table_at(foe_spot)
+	var unit := cam.unproject_position(foe_pad.position + turn * Vector3.RIGHT).x - foe_spot.x
+	foe_scale = minf(board_top - panels_end - 6, 190.0) / unit / 1.77  # the pad is 1.77 wide
+	foe_pad.scale = Vector3.ONE * foe_scale
+
+
+## The point of the table under a point of the screen.
+func _table_at(spot: Vector2) -> Vector3:
 	var ray := cam.project_ray_normal(spot)
 	var from := cam.project_ray_origin(spot)
-	pad_at = turn.inverse() * (from - ray * from.y / ray.y)
+	return from - ray * from.y / ray.y
+
+
+## Is this seat played on this screen by a person?
+func _is_mine(seat: int) -> bool:
+	return seat == my_seat if online else not bot_seats.has(seat)
 
 
 # ---------------------------------------------------------------- game flow
@@ -476,6 +500,8 @@ func _versus_screen() -> VersusUI:
 
 func _begin(new_state: GameState) -> void:
 	state = new_state
+	heard_turn = -1
+	Sfx.music("match")
 	seat_captures.clear()
 	queue.clear()
 	awaiting = false
@@ -547,6 +573,8 @@ func _process(delta: float) -> void:
 		return
 	if not online and (bot_seats.has(state.current) or paused):
 		return  # the computer is thinking (see _after_action), or the game is paused
+	if time_left <= 3.0 and ceili(time_left) != ceili(time_left - delta) and _my_turn():
+		Sfx.play("tick")
 	time_left -= delta
 	timer_bar.value = maxf(time_left, 0.0)
 	if player_cards.has(state.current):
@@ -693,6 +721,7 @@ func _play_result(res: Dictionary) -> void:
 			var ev: Array = res["events"]
 			var action: Dictionary = res["action"]
 			_react(res["seat"], "sad")
+			Sfx.play("bad")
 			await _show_banner("Time up! %s loses a life" % seat_names[res["seat"]], Color("#ff7b5c"))
 			_rebuild_cards()
 			if action.is_empty():
@@ -708,6 +737,7 @@ func _play_throw(res: Dictionary) -> void:
 	if res["bonus"]:
 		text += "  (%d)  Throw again!" % res["value"]
 	if res["bonus"]:
+		Sfx.play("bonus")
 		_react(res["seat"], "pump")
 	await _show_banner(text, col, 0.6 if res["bonus"] else 0.2)  # normal throws: quick pop-up
 	await _play_events(res["events"])
@@ -722,6 +752,7 @@ func _play_move(res: Dictionary) -> void:
 		var tw := create_tween()
 		tw.tween_property(node, "position", target + Vector3(0, 0.3, 0), 0.05)
 		tw.tween_property(node, "position", target, 0.05)
+		tw.tween_callback(Sfx.play.bind("step", randf_range(0.92, 1.1)))
 		await tw.finished
 	for cap: Dictionary in res["captured"]:
 		_react(cap["seat"], "sad")
@@ -745,9 +776,11 @@ func _play_events(events: Array) -> void:
 				if not online and bot_seats.has(s) and randf() < 0.5:
 					_show_chat(s, 7)  # "Ha ha!"
 				_react(s, "cheer")
+				Sfx.play("cut")
 				await _show_banner("CUT!  Inside open.  Extra throw!", Color("#ff6a3d"))
 			"home":
 				_react(s, "pump")
+				Sfx.play("home")
 				await _show_banner("Pawn reached home! Extra throw!", Color("#7be08a"))
 			"extra_throw":
 				pass
@@ -758,6 +791,7 @@ func _play_events(events: Array) -> void:
 				await _show_banner("No move for %s" % seat_names[s], Color("#cccccc"))
 			"cancelled":
 				_react(s, "sad")
+				Sfx.play("bad")
 				await _show_banner("3 bonus throws in a row. Turn cancelled!", Color("#ff7b5c"))
 			"finished":
 				_react(s, "cheer")
@@ -766,6 +800,7 @@ func _play_events(events: Array) -> void:
 			"out":
 				_react(s, "out")
 				_layout_pawns(false)
+				Sfx.play("bad")
 				await _show_banner("%s is out (no lives left)" % seat_names[s], Color("#ff7b5c"))
 			"life_lost":
 				pass
@@ -789,6 +824,9 @@ func _after_action() -> void:
 	var mine := _my_turn()
 	var who: String = seat_names[state.current]
 	var you := online or not bot_seats.is_empty()
+	if mine and state.current != heard_turn:
+		Sfx.play("turn")
+	heard_turn = state.current
 	if not mine and not online:
 		_bot_act()
 	if state.phase == GameState.Phase.MOVE:
@@ -820,14 +858,21 @@ func _animate_cowries(seat: int, ups: int) -> void:
 	var turn := _view_basis()
 	# from the thrower's side of the table
 	var hand := SEAT_DIRS[seat] * 6.5 + turn * Vector3(-1.5, 2.5, 0)
+	var k := pad_scale
 	var pad := _pad_pos()
+	if foe_pad.visible and not _is_mine(seat):
+		k = foe_scale
+		pad = foe_pad.position + Vector3(0, PAD_TOP * k, 0)
+	Sfx.play("shake")
+	get_tree().create_timer(0.5).timeout.connect(Sfx.play.bind("land"))
 	for i in cowries.size():
 		var cw := cowries[i]
 		cw.visible = true
+		cw.scale = Vector3.ONE * k
 		var start := hand + Vector3(randf_range(-0.15, 0.15), 0, randf_range(-0.15, 0.15))
 		# Land on this player's own pad, spread out so the shells don't overlap.
 		var ang := TAU * (i + randf_range(-0.2, 0.2)) / cowries.size()
-		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.28, 0.46) + Vector3(0, 0.085 if faces[i] else 0.04, 0)) * pad_scale
+		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.28, 0.46) + Vector3(0, 0.085 if faces[i] else 0.075, 0)) * k
 		var end_rot := Vector3(0.0 if faces[i] else PI, randf() * TAU, 0)
 		var start_rot := end_rot + Vector3(TAU * 3, TAU, TAU * 2)
 		cw.position = start
@@ -1043,10 +1088,9 @@ func _build_ui() -> void:
 	menu_panel = home
 	name_edit = home.name_edit
 	code_edit = home.code_edit
-	server_edit = home.server_edit
 	status_label = home.status_label
 	lan_list = home.lan_list
-	lan_ip_edit = home.lan_ip_edit
+	lan_code_edit = home.lan_code_edit
 
 	# Matchmaking / room lobby: name, room code (or countdown), four seats filling up, buttons.
 	lobby_panel = UIKit.backdrop()
@@ -1138,6 +1182,7 @@ func _place(c: Control, preset: Control.LayoutPreset, margin: int, down := 0.0) 
 
 func _show_menu() -> void:
 	state = null
+	Sfx.music("menu")
 	_layout_match()
 	Net.stop_lan_search()
 	for c in cowries:
@@ -1174,7 +1219,7 @@ func _online_go(op: String) -> void:
 	if op == "join" and code_edit.text.strip_edges().length() != 4:
 		status_label.text = "Enter the 4-letter room code"
 		return
-	_connect_then(op, server_edit.text.strip_edges())
+	_connect_then(op, Net.ONLINE_SERVER)
 
 
 func _connect_then(op: String, url: String) -> void:
@@ -1220,20 +1265,23 @@ func _host_lan() -> void:
 		status_label.text = ""
 
 
-## Joins a Wi-Fi host. With no code (typed IP), the host's open room is looked up first.
 func _join_lan(ip: String, code: String) -> void:
 	game_mode = "friends"
-	if ip.is_empty():
-		status_label.text = "Pick a game from the list, or type the host's IP"
-		return
-	if code.is_empty():
-		for g: Dictionary in Net.lan_games.values():
-			if g["ip"] == ip:
-				code = g["code"]
-	if code.is_empty():
-		status_label.text = "No game found at %s yet. Is the host on the same Wi-Fi?" % ip
-		return
 	_connect_then("lan:" + code, "ws://%s:%d" % [ip, Net.DEFAULT_PORT])
+
+
+## Joins the Wi-Fi game with the typed code: one the search found, else the address inside the code.
+func _join_lan_code() -> void:
+	var code := lan_code_edit.text.strip_edges().to_upper()
+	var ip: String = Net.lan_code_ip(code, Net.local_ip())
+	for g: Dictionary in Net.lan_games.values():
+		if g["code"] == code:
+			ip = g["ip"]
+	if ip.is_empty():
+		home.toast("Type the 4-letter code from your friend's screen" if code.length() != 4 or not Net.local_ip().is_empty()
+			else "Connect to the same Wi-Fi as your friend first", true)
+		return
+	_join_lan(ip, code)
 
 
 func _start_lan_search() -> void:
@@ -1254,15 +1302,8 @@ func _on_lan_games(games: Array) -> void:
 		lan_list.add_child(b)
 
 
-func _local_ips() -> Array[String]:
-	var out: Array[String] = []
-	for a in IP.get_local_addresses():
-		if a.begins_with("192.168.") or a.begins_with("10.") or (a.begins_with("172.") and int(a.get_slice(".", 1)) in range(16, 32)):
-			out.append(a)
-	return out
-
-
 func _on_net_lost(reason: String) -> void:
+	var wifi := pending_op.begins_with("lan:")
 	pending_op = ""
 	var was_playing := state != null and online
 	var in_lobby := lobby_panel.visible
@@ -1271,6 +1312,8 @@ func _on_net_lost(reason: String) -> void:
 	var kind := "lost"
 	if reason.begins_with("Could not host"):
 		kind = "error"
+	elif wifi:
+		kind = "wifi"
 	elif reason.begins_with("Could not"):  # never got through
 		kind = "server" if _has_network() else "offline"
 	elif not was_playing and not in_lobby:
@@ -1307,12 +1350,10 @@ func _on_lobby(info: Dictionary) -> void:
 		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.ARENAS[ar]["fee"] * 4)])
 		notes.append("Computer players fill empty seats when the timer ends.")
 	elif info["lan"]:
-		var ips := _local_ips()
 		title.text = "Same Wi-Fi"
-		lobby_title.text = "THIS PHONE" if host else "HOST"
+		lobby_title.text = "WI-FI CODE"
 		if host:
-			code.text = ips[0] if not ips.is_empty() else info["code"]
-			notes.append("Friends open \"Same Wi-Fi\" to see your game.")
+			notes.append("Friends open \"Same Wi-Fi\" and tap your game, or type this code.")
 	else:
 		notes.append("Share the room code with your friends.")
 	if not host and not info["public"]:
@@ -1398,6 +1439,7 @@ func _show_game_over() -> void:
 	v.add_theme_constant_override("separation", 10 if wide else 22)
 	over_panel.add_child(v)
 	var won := state.seats.has(me) and state.rank[me] == 1
+	Sfx.play("win" if won else "lose")
 	v.add_child(UIKit.plaque("You won!" if won else "Results", Vector2(430, 100) if wide else Vector2(540, 128), 40 if wide else 50, true))
 	var body := BoxContainer.new()  # wide: podium beside the table; portrait: above it
 	body.vertical = not wide
@@ -1563,6 +1605,7 @@ func _earnings_row(e: Dictionary) -> Control:
 
 
 func _level_up_popup(e: Dictionary) -> void:
+	Sfx.play("levelup")
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1776,7 +1819,7 @@ func _ordinal(n: int) -> String:
 func start_arena(arena: int) -> void:
 	game_mode = "arena"
 	game_arena = arena
-	_connect_then("quick", server_edit.text.strip_edges())
+	_connect_then("quick", Net.ONLINE_SERVER)
 
 
 ## Lucky Throw: once a day, throw the cowries at your own pad for coins.
@@ -1824,57 +1867,14 @@ func _on_dialog_closed() -> void:
 		Net.stop_lan_search()
 
 
-## Colours / materials of collection items. ui = tint for the shop preview.
-func item_look(id: String) -> Dictionary:
-	return {
-		"pawn_classic": {"ui": Color("#3b7dd8")},
-		"pawn_glass": {"ui": Color(0.7, 0.9, 1.0, 0.8)},
-		"pawn_brass": {"ui": Color("#e7b75a")},
-		"pawn_marble": {"ui": Color("#e9e4dc")},
-		"cowrie_ivory": {"ui": Color.WHITE, "tint": Color.WHITE},
-		"cowrie_golden": {"ui": Color("#ffcf6a"), "tint": Color(1.0, 0.78, 0.38), "metal": 0.7},
-		"cowrie_rose": {"ui": Color("#ffb3bd"), "tint": Color(1.0, 0.7, 0.74)},
-		"cowrie_onyx": {"ui": Color("#4a4a52"), "tint": Color(0.28, 0.28, 0.31)},
-		"cloth_cream": {"ui": Color.WHITE, "tint": Color.WHITE},
-		"cloth_indigo": {"ui": Color("#8ea6ff"), "tint": Color(0.62, 0.7, 1.0)},
-		"cloth_saffron": {"ui": Color("#ffc77a"), "tint": Color(1.0, 0.82, 0.55)},
-		"cloth_emerald": {"ui": Color("#8fe3a6"), "tint": Color(0.68, 0.95, 0.74)},
-	}.get(id, {"ui": Color.WHITE})
-
-
-## Material for one player's pawns in the equipped style.
-func _pawn_material(color: Color) -> StandardMaterial3D:
-	var m := _mat(color, 0.35)
-	match Profile.equipped("pawn"):
-		"pawn_glass":
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.albedo_color = Color(color.r, color.g, color.b, 0.72)
-			m.roughness = 0.05
-		"pawn_brass":
-			m.albedo_color = color.lerp(Color("#d9a441"), 0.2)
-			m.metallic = 0.65
-			m.roughness = 0.22
-		"pawn_marble":
-			m.albedo_color = color.lightened(0.3)
-			m.roughness = 0.12
-			m.clearcoat_enabled = true
-	return m
-
-
 ## Equipped cowries and board cloth; in arena games, the arena's felt colour on the pad.
 func apply_cosmetics() -> void:
-	var cl: Dictionary = item_look(Profile.equipped("cowrie"))
 	for c in cowries:
-		for mi: MeshInstance3D in c.find_children("*", "MeshInstance3D", true, false):
-			var base := mi.mesh.surface_get_material(0) as BaseMaterial3D
-			var m := base.duplicate() as BaseMaterial3D
-			m.albedo_color = cl.get("tint", Color.WHITE)
-			m.metallic = cl.get("metal", 0.0)
-			mi.set_surface_override_material(0, m)
-	var bl: Dictionary = item_look(Profile.equipped("cloth"))
-	_tint(board_node, "BoardCloth", bl.get("tint", Color.WHITE))
+		ItemLooks.dress_cowrie(c, Profile.equipped("cowrie"))
+	ItemLooks.dress_cloth(board_node, Profile.equipped("cloth"))
 	var arena_on := state != null and game_mode == "arena"
-	_tint(pad_node, "Felt", Color(Profile.ARENAS[game_arena]["felt"] if arena_on else "#8e1f1a").darkened(0.4))
+	for p in [pad_node, foe_pad]:
+		_tint(p, "Felt", Color(Profile.ARENAS[game_arena]["felt"] if arena_on else "#8e1f1a").darkened(0.4))
 
 
 ## Graphics setting: auto = low on phones, high elsewhere. Low drops shadows and anti-aliasing.

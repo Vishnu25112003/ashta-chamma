@@ -344,7 +344,7 @@ func _start_rooms_server(port: int) -> bool:
 
 func _h_create(pid: int, player_name: String, public: bool, arena := -1) -> Dictionary:
 	_leave(pid)
-	var code := _new_code()
+	var code := lan_code(local_ip(), rng.randi()) if hosting else _new_code()
 	var room := {"code": code, "host": -1 if public else pid, "members": [], "state": null,
 		"deadline": INF, "public": public, "auto_start": _now() + QUICK_MATCH_WAIT, "arena": arena}
 	rooms[code] = room
@@ -644,6 +644,43 @@ func _member_by_seat(room: Dictionary, seat: int) -> Dictionary:
 		if m["seat"] == seat:
 			return m
 	return {}
+
+
+## This device's address on the Wi-Fi (home networks first; mobile data also uses 10.x).
+static func local_ip() -> String:
+	var found := ""
+	for a in IP.get_local_addresses():
+		if a.begins_with("192.168."):
+			return a
+		if a.begins_with("10.") or (a.begins_with("172.") and int(a.get_slice(".", 1)) in range(16, 32)):
+			found = a
+	return found
+
+
+## Wi-Fi room code. It holds the last two parts of the host's address, so a friend on the same Wi-Fi
+## can join with the code alone, even where the router blocks the search. `salt` varies the code.
+static func lan_code(ip: String, salt := 0) -> String:
+	var base := CODE_CHARS.length()
+	var n := int(ip.get_slice(".", 2)) * 256 + int(ip.get_slice(".", 3)) + 65536 * posmod(salt, base ** 4 / 65536)
+	var c := ""
+	for i in 4:
+		c = CODE_CHARS[n % base] + c
+		n /= base
+	return c
+
+
+## The host's address for a Wi-Fi code, seen from `my_ip`; "" if the code or address is not usable.
+static func lan_code_ip(code: String, my_ip: String) -> String:
+	if code.length() != 4 or my_ip.get_slice_count(".") != 4:
+		return ""
+	var n := 0
+	for ch in code:
+		var d := CODE_CHARS.find(ch)
+		if d < 0:
+			return ""
+		n = n * CODE_CHARS.length() + d
+	n %= 65536
+	return "%s.%s.%d.%d" % [my_ip.get_slice(".", 0), my_ip.get_slice(".", 1), n / 256, n % 256]
 
 
 func _new_code() -> String:

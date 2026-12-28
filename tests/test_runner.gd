@@ -10,7 +10,7 @@ const TESTS := [
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
-	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop",
+	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code",
 ]
 
 
@@ -151,6 +151,51 @@ func test_profile_rewards() -> bool:
 	eq(p.claim_rescue(t0 + 10), 100, "rescue when broke")
 	eq(p.claim_rescue(t0 + 20), 0, "rescue once a day")
 	p.free()
+	return true
+
+
+func test_items() -> bool:
+	var p: Node = load("res://scripts/meta/profile.gd").new()
+	p.save_enabled = false
+	p.data = p.defaults()
+	p.data["level"] = 99
+	p.data["coins"] = 999999
+	var count := {}
+	var ids := {}
+	for it: Dictionary in p.ITEMS:
+		ids[it["id"]] = true
+		count[it["kind"]] = count.get(it["kind"], 0) + 1
+		eq(ResourceLoader.exists("res://art/ui/items/%s.webp" % it["id"]), true, "card picture of " + it["id"])
+		eq(ItemLooks.LOOKS.has(it["id"]) or ResourceLoader.exists(ItemLooks.DIR + it["id"] + ".webp"), true, "look of " + it["id"])
+		if it.has("inr"):
+			eq(not p.buy(it["id"]) and not p.owns(it["id"]) and p.data["coins"] == 999999, true, "premium is never sold for coins: " + it["id"])
+	eq(ids.size(), p.ITEMS.size(), "item ids are unique")
+	for kind in ["pawn", "cowrie", "cloth"]:
+		for r in p.RARITIES.size():
+			eq(p.ITEMS.any(func(it: Dictionary) -> bool: return it["kind"] == kind and p.rarity(it) == r), true, "%s has %s items" % [kind, p.RARITIES[r]])
+	for sound in ["tap", "shake", "land", "step", "cut", "home", "bonus", "turn", "tick", "bad", "coin", "win", "lose", "levelup", "music_menu", "music_match"]:
+		eq(ResourceLoader.exists("res://audio/%s.ogg" % sound), true, "sound " + sound)
+	for bus in ["Music", "SFX"]:
+		eq(AudioServer.get_bus_index(bus) > 0, true, "audio bus " + bus)
+	for kind in ["pawn", "cowrie", "cloth"]:
+		eq(count[kind] >= 15 and count[kind] <= 20, true, "15 to 20 items: " + kind)
+	for id in ["pawn_glass", "pawn_brass", "pawn_marble", "cowrie_golden", "cowrie_rose", "cowrie_onyx", "cloth_indigo", "cloth_saffron", "cloth_emerald"]:
+		eq(ids.has(id), true, "items from older saves still exist: " + id)
+	p.free()
+	return true
+
+
+func test_lan_code() -> bool:
+	var net: GDScript = load("res://scripts/net/net.gd")
+	for ip in ["192.168.0.1", "192.168.1.5", "192.168.255.255", "10.42.0.1", "172.16.9.77"]:
+		for salt in [0, 1, 13, 14, 4000000000]:
+			var code: String = net.lan_code(ip, salt)
+			eq(code.length(), 4, "code length")
+			var mine: String = ip.get_slice(".", 0) + "." + ip.get_slice(".", 1) + ".3.4"
+			eq(net.lan_code_ip(code, mine), ip, "code leads back to the host")
+	for bad in ["", "AB", "ABCDE", "AB1!", "IOIO"]:
+		eq(net.lan_code_ip(bad, "192.168.1.2"), "", "bad code " + bad)
+	eq(net.lan_code_ip("ABCD", ""), "", "no network")
 	return true
 
 

@@ -32,19 +32,65 @@ const RESCUE_COINS := 100
 const RESCUE_BELOW := 50
 
 ## Collection. kind: pawn / cowrie / cloth. First of each kind is free and owned from the start.
+## "price" = coins, from "level" on. "inr" = premium: sold for money only (rupees). How they look: ItemLooks.
+## Saves store the ids, so never rename or remove one.
 const ITEMS: Array[Dictionary] = [
 	{"id": "pawn_classic", "kind": "pawn", "name": "Classic", "level": 1, "price": 0},
 	{"id": "pawn_glass", "kind": "pawn", "name": "Glass", "level": 2, "price": 300},
-	{"id": "pawn_brass", "kind": "pawn", "name": "Brass Rim", "level": 5, "price": 1500},
+	{"id": "pawn_rosewood", "kind": "pawn", "name": "Rosewood", "level": 3, "price": 600},
+	{"id": "pawn_brass", "kind": "pawn", "name": "Brass Lamp", "level": 5, "price": 1500},
+	{"id": "pawn_clay", "kind": "pawn", "name": "Crackle Clay", "level": 6, "price": 2200},
 	{"id": "pawn_marble", "kind": "pawn", "name": "Marble", "level": 8, "price": 4000},
+	{"id": "pawn_silver", "kind": "pawn", "name": "Hammered", "level": 9, "price": 5000},
+	{"id": "pawn_pearl", "kind": "pawn", "name": "Pearl", "level": 10, "price": 6500},
+	{"id": "pawn_temple", "kind": "pawn", "name": "Temple", "level": 11, "price": 8000},
+	{"id": "pawn_lotus", "kind": "pawn", "name": "Lotus", "level": 13, "price": 11000},
+	{"id": "pawn_jade", "kind": "pawn", "name": "Jade", "level": 15, "price": 15000},
+	{"id": "pawn_royal", "kind": "pawn", "name": "Royal Crown", "level": 1, "price": 0, "inr": 99},
+	{"id": "pawn_filigree", "kind": "pawn", "name": "Filigree", "level": 1, "price": 0, "inr": 99},
+	{"id": "pawn_peacock", "kind": "pawn", "name": "Peacock", "level": 1, "price": 0, "inr": 149},
+	{"id": "pawn_lapis", "kind": "pawn", "name": "Lapis King", "level": 1, "price": 0, "inr": 149},
+	{"id": "pawn_maharaja", "kind": "pawn", "name": "Maharaja", "level": 1, "price": 0, "inr": 199},
 	{"id": "cowrie_ivory", "kind": "cowrie", "name": "Ivory", "level": 1, "price": 0},
+	{"id": "cowrie_tiger", "kind": "cowrie", "name": "Tiger", "level": 2, "price": 400},
+	{"id": "cowrie_zebra", "kind": "cowrie", "name": "Zebra", "level": 3, "price": 700},
 	{"id": "cowrie_golden", "kind": "cowrie", "name": "Golden", "level": 4, "price": 1000},
+	{"id": "cowrie_pearl", "kind": "cowrie", "name": "Pearl", "level": 6, "price": 1800},
 	{"id": "cowrie_rose", "kind": "cowrie", "name": "Rose", "level": 7, "price": 2500},
+	{"id": "cowrie_marble", "kind": "cowrie", "name": "Marble", "level": 8, "price": 3200},
+	{"id": "cowrie_jade", "kind": "cowrie", "name": "Jade", "level": 9, "price": 4500},
+	{"id": "cowrie_copper", "kind": "cowrie", "name": "Copper", "level": 10, "price": 6000},
+	{"id": "cowrie_silver", "kind": "cowrie", "name": "Silver", "level": 11, "price": 7000},
 	{"id": "cowrie_onyx", "kind": "cowrie", "name": "Onyx", "level": 12, "price": 8000},
+	{"id": "cowrie_lapis", "kind": "cowrie", "name": "Lapis", "level": 1, "price": 0, "inr": 49},
+	{"id": "cowrie_lotus", "kind": "cowrie", "name": "Lotus Print", "level": 1, "price": 0, "inr": 79},
+	{"id": "cowrie_peacock", "kind": "cowrie", "name": "Peacock", "level": 1, "price": 0, "inr": 99},
+	{"id": "cowrie_filigree", "kind": "cowrie", "name": "Filigree", "level": 1, "price": 0, "inr": 99},
+	{"id": "cowrie_gold24", "kind": "cowrie", "name": "Pure Gold", "level": 1, "price": 0, "inr": 149},
 	{"id": "cloth_cream", "kind": "cloth", "name": "Cream", "level": 1, "price": 0},
+	{"id": "cloth_kalamkari", "kind": "cloth", "name": "Kalamkari", "level": 2, "price": 500},
 	{"id": "cloth_indigo", "kind": "cloth", "name": "Indigo", "level": 3, "price": 800},
+	{"id": "cloth_bandhani", "kind": "cloth", "name": "Bandhani", "level": 4, "price": 1200},
+	{"id": "cloth_warli", "kind": "cloth", "name": "Warli", "level": 5, "price": 1600},
 	{"id": "cloth_saffron", "kind": "cloth", "name": "Saffron", "level": 6, "price": 2000},
+	{"id": "cloth_phulkari", "kind": "cloth", "name": "Phulkari", "level": 7, "price": 2800},
+	{"id": "cloth_kanchi", "kind": "cloth", "name": "Kanchi Silk", "level": 8, "price": 3800},
 	{"id": "cloth_emerald", "kind": "cloth", "name": "Emerald", "level": 9, "price": 5000},
+	{"id": "cloth_ikat", "kind": "cloth", "name": "Ikat", "level": 10, "price": 6000},
+	{"id": "cloth_ajrakh", "kind": "cloth", "name": "Ajrakh", "level": 12, "price": 8500},
+	{"id": "cloth_madhubani", "kind": "cloth", "name": "Madhubani", "level": 1, "price": 0, "inr": 79},
+	{"id": "cloth_mughal", "kind": "cloth", "name": "Mughal", "level": 1, "price": 0, "inr": 99},
+	{"id": "cloth_royal", "kind": "cloth", "name": "Royal Velvet", "level": 1, "price": 0, "inr": 149},
+	{"id": "cloth_night", "kind": "cloth", "name": "Peacock Night", "level": 1, "price": 0, "inr": 149},
+	{"id": "cloth_brocade", "kind": "cloth", "name": "Gold Brocade", "level": 1, "price": 0, "inr": 199},
+]
+
+const RARITIES: Array[String] = ["Common", "Rare", "Epic", "Legendary"]
+
+## Coin packs for money (rupees), better value as they grow.
+const COIN_PACKS: Array[Dictionary] = [
+	{"coins": 1000, "inr": 29}, {"coins": 3000, "inr": 79}, {"coins": 6000, "inr": 149},
+	{"coins": 13000, "inr": 299}, {"coins": 32000, "inr": 699}, {"coins": 75000, "inr": 1499},
 ]
 
 var data := {}
@@ -53,8 +99,8 @@ var save_enabled := true  # tests turn this off
 
 func _ready() -> void:
 	for a in OS.get_cmdline_args():
-		if a.contains("tests/"):
-			save_enabled = false  # test runs start fresh and never touch the player's save
+		if a == "--script" or a == "-s":
+			save_enabled = false  # script runs (tests) start fresh and never touch the player's save
 			data = defaults()
 			return
 	load_profile()
@@ -127,7 +173,7 @@ static func unlocks_at(level: int) -> Array[String]:
 			out.append("Arena: " + a["name"])
 	for it: Dictionary in ITEMS:
 		if it["level"] == level and it["price"] > 0:
-			out.append("%s %s" % [it["name"], {"pawn": "pawns", "cowrie": "cowries", "cloth": "board cloth"}[it["kind"]]])
+			out.append("%s %s" % [it["name"], {"pawn": "pawns", "cowrie": "cowries", "cloth": "map"}[it["kind"]]])
 	return out
 
 
@@ -262,6 +308,11 @@ func claim_rescue(t: float) -> int:
 
 # ---------------------------------------------------------------- collection
 
+## 0-3, see RARITIES: from the level that opens an item; everything sold for money is legendary.
+static func rarity(it: Dictionary) -> int:
+	return 3 if it.has("inr") else 2 if it["level"] >= 10 else 1 if it["level"] >= 6 else 0
+
+
 static func item(id: String) -> Dictionary:
 	for it: Dictionary in ITEMS:
 		if it["id"] == id:
@@ -280,6 +331,8 @@ func buy_block_reason(id: String) -> String:
 		return "Unknown item"
 	if owns(id):
 		return "Owned"
+	if it.has("inr"):
+		return "Premium"
 	if data["level"] < it["level"]:
 		return "Level %d" % it["level"]
 	if data["coins"] < it["price"]:

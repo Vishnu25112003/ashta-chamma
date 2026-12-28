@@ -150,3 +150,23 @@ The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockup
 - **Results.** Full screen: `main._podium()` (carved podium, crown), `_result_row()` per player (own row gold), `_earnings_row()`, big buttons. Design: `docs/mockups/chatgpt_v2/results.png`.
 - **Panels.** `UIKit.panel()` is the carved gold frame, `title_plaque()` the title, `row_box()` the gold-edged bar used for table rows, records, shop cards and daily rewards. The folded ribbon and the plain brown panels are gone.
 - **Credits.** `results_sheet.png` and `state_icons_sheet.png` in `art/source/chatgpt/` were generated with ChatGPT for this game; `build_ui.py -- <project> room` cuts them (`PARTS`).
+
+## Phase 14 — full pages, big collection, coin store (2026-12-28)
+
+- **Full pages.** No page is a framed box any more. `home_ui._column()` is the scrolling column every page uses; `open_dialog()` now opens a full-screen page with a Back button (vs Computer, Pass & Play, Friends, Wi-Fi, Daily, Settings, Rules, avatars). Design: `docs/mockups/chatgpt_v2/pages.png`.
+- **Choosing players.** `_choice()` cards show faceless people (`UIKit.avatar(-1 .. -4)`).
+- **Profile.** One portrait with a pencil (opens `open_avatars()`), records as tiles, the three items in use.
+- **Collection.** Tabs for pawns, cowries and cloths, 16 items each: 11 for coins from a level on, 5 premium (`inr`). Looks are in `scripts/meta/item_looks.gd`; card pictures: see Phase 15. Never rename an item id: saves store them.
+- **Coin store.** The Shop tab and the + button. Packs in `Profile.COIN_PACKS`. No payment service is connected: `home_ui._buy_with_money()` takes no money and gives nothing. Connect Google Play Billing there.
+- **Wi-Fi codes.** `Net.lan_code()` puts the last two parts of the host's address in the 4 letters, so the code alone finds the host on the same Wi-Fi. No address is shown anywhere; the server address is only `Net.ONLINE_SERVER`.
+- **Credits.** `pages_sheet*.png`, `cloths_sheet_*.png` and `skins_sheet.png` in `art/source/chatgpt/` were generated with ChatGPT for this game; `build_ui.py -- <project> room` and `build_assets.py -- <project> items pawn` cut and build them.
+
+## Phase 15 — sound, rarity, real cowries, opponents' mat (2026-12-28)
+
+- **Sound.** Autoload `Sfx` (`scripts/meta/sfx.gd`): `play(name)`, `music("menu" / "match")`, buses Music and SFX in `default_bus_layout.tres`, muted by the two settings. Every button taps by itself. All files in `audio/` are computed by `art/source/build_audio.py`; nothing was recorded or downloaded, so no licence applies.
+- **Rarity.** `Profile.rarity()`: Common (below level 6), Rare (6-9), Epic (10+), Legendary (sold for money). Shop tabs: Coins, Pawns, Cowries, Maps (board cloths) with what you do not own yet; Collection shows everything. Both come from `home_ui._build_items()`.
+- **Pawns.** 14 shapes (`PAWNS` in `build_assets.py`). Cards show their own colours; in a match the body takes the player's colour so nobody mixes them up.
+- **Card pictures.** Blender photos of the match models: run `tests/dump_looks.gd`, then `build_assets.py -- <project> photos` (`PHOTOS=pawn_glass` for one), then import.
+- **Cowries.** New model with a wide toothed mouth, like the logo. `studio.webp` is what shells and metal reflect.
+- **Opponents' mat.** In portrait, opponents throw on `foe_pad` above the board; people on this phone throw at the bottom. The wide layout keeps one mat.
+- **Credits.** `rarity_sheet.png` in `art/source/chatgpt/` was generated with ChatGPT for this game.
