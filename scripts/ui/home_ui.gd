@@ -679,7 +679,7 @@ func open_rules() -> void:
 	var v := open_dialog("Rules", 684)
 	for t in ["Throw the %d cowries and move a pawn along the spiral to the centre square." % GameRules.COWRIES,
 			"Land on another player's pawn to send it back to its start. X squares are safe.",
-			"Capture once to open the inside. Pawns enter on the X square, pass the other three X squares, then go to the centre.",
+			"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, pass the other three X squares, then go to the centre.",
 			"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
 			"The first to bring all %d pawns home wins. The top three share the prize pot." % GameRules.PAWNS_PER_PLAYER]:
 		var l := UIKit.label(t, 24, UIKit.CREAM, 3)
@@ -1206,14 +1206,15 @@ func _item_card(it: Dictionary) -> Control:
 	frame.stretch_mode = TextureRect.STRETCH_SCALE
 	frame.custom_minimum_size = Vector2(CARD.x, CARD.y * 589 / 495)  # the picture has room for a crown on top
 	_put(card, frame, Vector2(0, -CARD.y * 83 / 495))
-	var pic := item_preview(it, 136)
-	_put(card, pic, Vector2((CARD.x - 136) / 2, 20))
+	var rich: bool = Profile.rarity(it) == 3  # the legendary frame is thicker: everything sits a little tighter
+	var ps := 116.0 if rich else 136.0
+	_put(card, item_preview(it, ps), Vector2((CARD.x - ps) / 2, 26 if rich else 20))
 	var n := UIKit.label(it["name"], 22, UIKit.CREAM, 6)
 	n.add_theme_font_override("font", UIKit.font(800))
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	n.custom_minimum_size = Vector2(CARD.x, 34)
-	_put(card, n, Vector2(0, 150))
-	var size := Vector2(162, 64)
+	_put(card, n, Vector2(0, 138 if rich else 150))
+	var size := Vector2(138, 64) if rich else Vector2(162, 64)
 	var why: String = Profile.buy_block_reason(id)
 	var price: String = UIKit.format_coins(it["price"])
 	var b: Button
@@ -1239,7 +1240,7 @@ func _item_card(it: Dictionary) -> Control:
 				toast("%s bought. It is on your table now!" % it["name"])
 			else:
 				toast("You need %s coins. Tap + for more." % price, true))
-	_put(card, b, Vector2((CARD.x - size.x) / 2, 196))
+	_put(card, b, Vector2((CARD.x - size.x) / 2, 176 if rich else 196))
 	return card
 
 

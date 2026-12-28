@@ -168,6 +168,7 @@ func test_items() -> bool:
 		eq(ResourceLoader.exists("res://art/ui/items/%s.webp" % it["id"]), true, "card picture of " + it["id"])
 		eq(ItemLooks.LOOKS.has(it["id"]) or ResourceLoader.exists(ItemLooks.DIR + it["id"] + ".webp"), true, "look of " + it["id"])
 		if it.has("inr"):
+			eq(it["inr"] >= 9 and it["inr"] <= 50, true, "legendary price is 9 to 50 rupees: " + it["id"])
 			eq(not p.buy(it["id"]) and not p.owns(it["id"]) and p.data["coins"] == 999999, true, "premium is never sold for coins: " + it["id"])
 	eq(ids.size(), p.ITEMS.size(), "item ids are unique")
 	for kind in ["pawn", "cowrie", "cloth"]:
@@ -234,29 +235,34 @@ func new_game(seats: Array[int] = [0, 1, 2, 3]) -> GameState:
 
 func test_path_shape() -> bool:
 	var p := BoardPath.path(0)
-	eq(p.size(), 47, "path length")
+	eq(p.size(), 48, "path length")
 	var uniq := {}
 	for c in p:
 		uniq[c] = true
-	eq(uniq.size(), 47, "path visits no cell twice")
+	eq(uniq.size(), 48, "path visits no cell twice")
 	eq(p[0], Vector2i(3, 6), "start")
-	eq(p[22], Vector2i(1, 6), "last outer: below the X box")
-	eq(p[23], Vector2i(1, 5), "goes inside straight up onto the X box")
-	eq([p[27], p[31], p[35]], [Vector2i(1, 1), Vector2i(5, 1), Vector2i(5, 5)], "then the other three X boxes")
-	eq(p[37], Vector2i(3, 5), "last middle")
-	eq(p[38], Vector2i(3, 4), "first inner")
-	eq(p[45], Vector2i(2, 4), "last inner")
-	eq(p[46], Vector2i(3, 3), "centre")
+	eq(p[23], Vector2i(2, 6), "last outer: the square just before the start")
+	eq(p[24], Vector2i(1, 5), "goes inside diagonally onto the X box")
+	eq([p[28], p[32], p[36]], [Vector2i(1, 1), Vector2i(5, 1), Vector2i(5, 5)], "then the other three X boxes")
+	eq(p[38], Vector2i(3, 5), "last middle")
+	eq(p[39], Vector2i(3, 4), "first inner")
+	eq(p[46], Vector2i(2, 4), "last inner")
+	eq(p[47], Vector2i(3, 3), "centre")
 	eq(p.size() - 1, BoardPath.LAST, "LAST is the centre")
 	for s in 4:
 		eq(BoardPath.is_safe(BoardPath.cell(s, BoardPath.OUTER_LEN)), true, "seat %d enters on an X box" % s)
+		var g := new_game()
+		g.pawns[s][0] = BoardPath.OUTER_LEN - 1
+		eq(g.can_move(s, 0, 1), false, "seat %d waits outside without a capture" % s)
+		g.has_captured[s] = true
+		eq(g.can_move(s, 0, 1), true, "seat %d: one point crosses onto the X box" % s)
 	var adjacent := true
 	for i in range(1, p.size() - 1):
 		var d: Vector2i = p[i] - p[i - 1]
-		if absi(d.x) + absi(d.y) != 1:
+		if i != BoardPath.OUTER_LEN and absi(d.x) + absi(d.y) != 1:
 			adjacent = false
 	eq(adjacent, true, "every ring step is to a neighbouring cell")
-	var last: Vector2i = p[46] - p[45]
+	var last: Vector2i = p[47] - p[46]
 	eq(absi(last.x) == 1 and absi(last.y) == 1, true, "final step into the centre is diagonal (along the centre X)")
 	return true
 

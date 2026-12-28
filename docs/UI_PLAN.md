@@ -143,7 +143,7 @@ The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockup
 - **Portrait only.** On phones every screen is portrait, the match included (this replaces the landscape match). `main._layout_match()` places the match UI and `_aim_tall()` fits the board between the player panels. A wide PC window keeps the wide layout.
 - **Bottom bar.** Taller, with space above the tabs, so the open tab stays inside the bar.
 - **Automatic moves.** `GameState.forced_move()`: with no pawn to choose, the game moves by itself, also with several throws waiting. When all pawns are at the start, the first pawn takes all the throws of that turn.
-- **Way inside.** After a capture, pawns go from the outer ring straight up onto the X square, pass the other three X squares, then the inner ring and the centre. Online players and the server need the same version.
+- **Way inside.** After a capture, pawns walk the whole outer ring (24 squares) and cross diagonally from the square before their start onto the X square, pass the other three X squares, then the inner ring and the centre. Online players and the server need the same version.
 
 ## Phase 13: one style everywhere (2026-12-28)
 
