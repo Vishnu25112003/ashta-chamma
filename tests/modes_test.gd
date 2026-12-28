@@ -45,7 +45,9 @@ func _initialize() -> void:
 				return _finish("no Wi-Fi game discovered")
 			var g: Dictionary = net.lan_games.values()[0]
 			print("[lan_join] discovered %s's game at %s code %s" % [g["name"], g["ip"], g["code"]])
-			main._join_lan(g["ip"], g["code"])
+			net.lan_games.clear()  # as on Wi-Fi that blocks the search: the typed code alone must be enough
+			main.lan_code_edit.text = g["code"].to_lower()
+			main._join_lan_code()
 		"quick":
 			if OS.has_environment("ARENA"):  # arena quick match: fee on start, prize on finish
 				main.start_arena(int(OS.get_environment("ARENA")))

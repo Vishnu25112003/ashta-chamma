@@ -44,6 +44,21 @@ func _initialize() -> void:
 	main._aim_camera()
 	await create_timer(0.2).timeout
 	await _shot("x_items_board")
+	for id in ["pawn_maharaja", "cowrie_peacock", "cloth_mughal"]:  # premium set, as if bought
+		prof.data["owned"].append(id)
+		prof.equip(id)
+	main._start_game(4, 3)
+	await create_timer(2.8).timeout
+	await _shot("x_items_premium")
+	main.busy = true
+	var where := []  # your shells land on the lower half of a portrait screen, an opponent's on the upper half
+	for seat in [0, 1, 2]:
+		await main._animate_cowries(seat, 2)
+		where.append(main.cam.unproject_position(main.cowries[0].position).y / main.get_viewport().get_visible_rect().size.y)
+		await _shot("x_throw_seat%d" % seat)
+	if not UIKit.wide:
+		bought = bought and where[0] > 0.6 and where[1] < 0.4 and where[2] < 0.4
+		print("THROW PLACES ", where)
 	print("EXTRAS ", "ok" if lucky_ok and bought else "FAIL lucky=%s bought=%s" % [lucky_ok, bought])
 	quit(0)
 

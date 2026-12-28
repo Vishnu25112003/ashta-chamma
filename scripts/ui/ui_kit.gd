@@ -325,7 +325,8 @@ static func player_card(size: Vector2, color: Color, avatar_i: int, level: int, 
 	if avatar_i >= 0:
 		face.texture = tex("avatar_%d" % (avatar_i % Profile.AVATARS))
 	else:
-		face.modulate = Color(0.1, 0.05, 0.03, 0.85)
+		face.texture = tex("faceless_0")
+		face.modulate = Color(0.45, 0.4, 0.38)
 	face.size = Vector2(side, side)
 	face.position = Vector2((size.x - 14.0 - side) / 2, split - side - 7.0)
 	inner.add_child(face)
@@ -495,13 +496,13 @@ static func title(text: String, size := 48) -> Label:
 	return l
 
 
-## Round character portrait in a brass ring, on a felt disc.
+## Round character portrait in a brass ring, on a felt disc. -1 to -4 = people without a face (not chosen yet).
 static func avatar(index: int, size := 72.0, felt := Color("#7a2030"), ring_name := "avatar_ring") -> Control:
 	var root := Control.new()
 	root.custom_minimum_size = Vector2(size, size)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var face := TextureRect.new()
-	face.texture = tex("avatar_%d" % (absi(index) % Profile.AVATARS))
+	face.texture = tex("avatar_%d" % (index % Profile.AVATARS) if index >= 0 else "faceless_%d" % ((-1 - index) % 4))
 	face.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	face.set_anchors_preset(Control.PRESET_FULL_RECT)
 	face.mouse_filter = Control.MOUSE_FILTER_IGNORE

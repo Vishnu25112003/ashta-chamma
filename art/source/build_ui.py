@@ -634,8 +634,23 @@ def sheets():
                 c = np.rot90(c)                                             # upright; lying down it looks like lips
             if k:
                 fit(c, int(c.shape[1] * k), int(c.shape[0] * k), name)
+                if name == "row_maroon":                                    # premium cards: the red field turned purple
+                    red = np.clip((c[..., 0] - 2.2 * c[..., 1]) * 6, 0, 1)[..., None]
+                    c[..., :3] = c[..., :3] * (1 - red) + c[..., :1] * np.array([0.62, 0.12, 1.05]) * red
+                    fit(c, int(c.shape[1] * k), int(c.shape[0] * k), "row_purple")
             else:
                 fit(square(c), 256, 256, name)
+    px = load("rarity_sheet.png")                                           # its cards are green too: only the bright green goes
+    over = px[..., 1] - np.maximum(px[..., 0], px[..., 2])
+    px[..., 3] = np.clip(1 - (over - 0.4) / 0.35, 0, 1)
+    near = px[..., 3] < 0.99
+    for _ in range(3):
+        near = near | np.roll(near, 1, 0) | np.roll(near, -1, 0) | np.roll(near, 1, 1) | np.roll(near, -1, 1)
+    px[..., 1] = np.where(near, np.minimum(px[..., 1], np.maximum(px[..., 0], px[..., 2])), px[..., 1])
+    for i in range(4):                                                      # same order as Profile.RARITIES
+        x = (8, 392, 774, 1157)[i]
+        fit(px[95:684, x:x + 372], 298, 471, "card_rarity_%d" % i)          # the crown needs the 83 px above the card
+        fit(px[784:906, x:x + 375], 375, 122, "ribbon_rarity_%d" % i)
     px = keyed("avatars_sheet.png")
     n = px.shape[0] // 3
     for i in range(12):
@@ -653,7 +668,14 @@ ICON_SHEET = ["gift", "shell", "coins", "globe", "pawn", "people",
               "wifi", "pawns", "bag", "home", "trophy", "profile",
               "gear", "coin", "star", "laurel", "lock", "back"]
 FRAMES = ["frame_card", "ring_ornate", "throw_button", "plaque", "plaque_laurel", "vs"]
-PARTS = {"results_sheet.png": {"podium": (0, 120, 1000, 540, 1), "panel_ornate": (1000, 40, 1536, 540, 0.72),
+PARTS = {"pages_sheet.png": {"coins_1": (0, 0, 390, 334, 0), "coins_2": (390, 0, 771, 334, 0), "coins_3": (771, 0, 1153, 334, 0),
+                             "coins_4": (1153, 0, 1536, 334, 0), "coins_5": (0, 334, 390, 668, 0), "coins_6": (390, 334, 771, 668, 0),
+                             "icon_pencil": (771, 334, 1153, 668, 0), "icon_gem": (1153, 334, 1536, 668, 0),
+                             "faceless_0": (0, 668, 390, 1016, 0), "faceless_1": (390, 668, 771, 1016, 0),
+                             "faceless_2": (771, 668, 1153, 1016, 0), "faceless_3": (1153, 668, 1536, 1016, 0)},
+         "pages_sheet_2.png": {"curtain": (80, 25, 1450, 700, 0.75), "pedestal": (20, 760, 480, 980, 1),
+                               "section": (505, 780, 1130, 950, 0.8), "ribbon_best": (1160, 760, 1530, 970, 0.8)},
+         "results_sheet.png": {"podium": (0, 120, 1000, 540, 1), "panel_ornate": (1000, 40, 1536, 540, 0.72),
                                "row_maroon": (0, 600, 900, 785, 0.62), "row_gold": (0, 790, 900, 980, 0.62),
                                "crown": (900, 620, 1230, 910, 0.8), "icon_rank_4": (1235, 620, 1536, 910, 0)},
          "state_icons_sheet.png": {"icon_wifi_off": (0, 0, 510, 470, 0), "icon_cloud_off": (510, 0, 1030, 470, 0),
