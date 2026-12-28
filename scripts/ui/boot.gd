@@ -1,5 +1,5 @@
 extends Control
-## Loading screen: the logo on royal velvet with a gold progress bar and game tips, while the
+## Loading screen: the logo in the wooden room with a gold progress bar and game tips, while the
 ## table scene loads in the background. Then it hands over to res://scenes/main.tscn.
 
 const MAIN := "res://scenes/main.tscn"
@@ -18,7 +18,8 @@ var _bar: TextureProgressBar
 var _pct: Label
 var _tip: Label
 var _logo: TextureRect
-var _rays: TextureRect
+var _bottom: VBoxContainer
+var _frame: PanelContainer
 var _t := 0.0
 var _shown := 0.0
 var _done := false
@@ -30,61 +31,43 @@ func _ready() -> void:
 		return
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	theme = UIKit.theme()
+	UIKit.fit_window(get_window(), false)
 	add_child(UIKit.backdrop())
 
-	_rays = TextureRect.new()
-	_rays.texture = UIKit.tex("glow_rays")
-	_rays.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_rays.size = Vector2(820, 820)
-	_rays.pivot_offset = _rays.size / 2
-	_rays.modulate = Color(1, 1, 1, 0.35)
-	_rays.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_rays)
-
-	_logo = TextureRect.new()
-	_logo.texture = UIKit.tex("logo")
-	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_logo.size = Vector2(430, 430)
-	_logo.pivot_offset = _logo.size / 2
-	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var mask := ShaderMaterial.new()  # soft rounded corners so the square logo sits on the velvet
-	mask.shader = Shader.new()
-	mask.shader.code = """shader_type canvas_item;
-void fragment() {
-	vec2 q = abs(UV - 0.5) - 0.5 + 0.09;
-	float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.09;
-	COLOR = texture(TEXTURE, UV) * COLOR;
-	COLOR.a *= smoothstep(0.0, -0.025, d);
-}"""
-	_logo.material = mask
+	_logo = UIKit.logo()
 	add_child(_logo)
 
 	var bottom := VBoxContainer.new()
+	_bottom = bottom
 	bottom.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 	bottom.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	bottom.offset_bottom = -34
 	bottom.add_theme_constant_override("separation", 8)
 	add_child(bottom)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	bottom.add_child(row)
-	var lab := UIKit.label("LOADING", 24, UIKit.GOLD, 6)
+	var lab := UIKit.label("LOADING", 32, UIKit.GOLD, 6)
 	lab.add_theme_font_override("font", UIKit.font(800))
 	row.add_child(lab)
-	_pct = UIKit.label("0%", 24, UIKit.CREAM, 6)
+	_pct = UIKit.label("0%", 32, UIKit.GOLD, 6)
+	_pct.add_theme_font_override("font", UIKit.font(800))
 	row.add_child(_pct)
 	_bar = UIKit.bar("bar_xp", 560, 30)
-	_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_bar.max_value = 1.0
 	_bar.step = 0.0
-	bottom.add_child(_bar)
-	_tip = UIKit.label("Tip: " + TIPS[randi() % TIPS.size()], 19, UIKit.MUTED, 4)
+	_frame = PanelContainer.new()  # gold frame around the bar
+	var fsb := UIKit.dark_box(0.95, 24, UIKit.FRAME)
+	fsb.set_border_width_all(4)
+	fsb.set_content_margin_all(7)
+	_frame.add_theme_stylebox_override("panel", fsb)
+	_frame.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_frame.add_child(_bar)
+	bottom.add_child(_frame)
+	_tip = UIKit.label("Tip: " + TIPS[randi() % TIPS.size()], 21, UIKit.CREAM, 6)
 	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_tip.custom_minimum_size.x = 820
 	bottom.add_child(_tip)
 
 	ResourceLoader.load_threaded_request(MAIN)
@@ -98,19 +81,20 @@ void fragment() {
 
 
 func _layout() -> void:
+	UIKit.fit_window(get_window(), false)
 	var s := get_viewport_rect().size
-	var side := clampf(s.y - 250.0, 240.0, 460.0)
-	_logo.size = Vector2(side, side)
+	_frame.custom_minimum_size.x = UIKit.fit(620)
+	_tip.custom_minimum_size.x = UIKit.fit(820)
+	_bottom.offset_bottom = -34.0 if UIKit.wide else -s.y * 0.24  # portrait: above the cowries on the table
+	_logo.size = Vector2(minf(s.x - 80.0, 760.0), s.y - 230.0 if UIKit.wide else s.y * 0.46)
 	_logo.pivot_offset = _logo.size / 2
-	_logo.position = Vector2((s.x - side) / 2, maxf(14.0, (s.y - 150.0 - side) / 2))
-	_rays.position = _logo.position + _logo.size / 2 - _rays.size / 2
+	_logo.position = Vector2((s.x - _logo.size.x) / 2, 24.0 if UIKit.wide else s.y * 0.13)
 
 
 func _process(delta: float) -> void:
 	if _done or _bar == null:
 		return
 	_t += delta
-	_rays.rotation += delta * 0.12
 	var prog := []
 	var st := ResourceLoader.load_threaded_get_status(MAIN, prog)
 	if st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:

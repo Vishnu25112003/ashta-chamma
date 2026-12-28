@@ -7,6 +7,7 @@ var main: Node
 
 func _initialize() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
+	main.versus_seconds = 0.0  # straight to the board
 	root.add_child(main)
 	await create_timer(0.8).timeout
 	var prof: Node = root.get_node("Profile")
@@ -36,11 +37,11 @@ func _initialize() -> void:
 	await create_timer(2.8).timeout
 	main.busy = true
 	await main._animate_cowries(0, 2)
-	var pad: Vector3 = main._pad_pos(0)
+	var pad: Vector3 = main._pad_pos()
 	main.cam.global_transform = Transform3D(Basis(), pad + Vector3(0.0, 2.2, 1.6)).looking_at(pad, Vector3.UP)
 	await create_timer(0.2).timeout
 	await _shot("x_items_cowries")
-	main.cam.global_transform = main._view_transform(0, 1)
+	main._aim_camera()
 	await create_timer(0.2).timeout
 	await _shot("x_items_board")
 	print("EXTRAS ", "ok" if lucky_ok and bought else "FAIL lucky=%s bought=%s" % [lucky_ok, bought])

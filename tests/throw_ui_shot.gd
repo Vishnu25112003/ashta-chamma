@@ -4,6 +4,7 @@ extends SceneTree
 
 func _initialize() -> void:
 	var main: Node = load("res://scenes/main.tscn").instantiate()
+	main.versus_seconds = 0.0  # straight to the board
 	root.add_child(main)
 	await process_frame
 	main._start_game(4, 0)
@@ -21,7 +22,7 @@ func _initialize() -> void:
 	_shot("throw_button_off")
 	await create_timer(1.0).timeout
 	main.busy = true  # freeze so the shells stay on the pad
-	var pad: Vector3 = main._pad_pos(0)
+	var pad: Vector3 = main._pad_pos()
 	main.cam.global_transform = Transform3D(Basis(), pad + Vector3(0.0, 2.2, 1.6)).looking_at(pad, Vector3.UP)
 	await create_timer(0.2).timeout
 	_shot("cowries_close")

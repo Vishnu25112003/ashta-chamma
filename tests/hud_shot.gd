@@ -7,6 +7,7 @@ var main: Node
 
 func _initialize() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
+	main.versus_seconds = 0.0  # straight to the board
 	root.add_child(main)
 	await create_timer(0.8).timeout
 	main._start_game(4, 3)

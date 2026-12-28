@@ -8,7 +8,7 @@ signal changed
 
 const SAVE_PATH := "user://profile.cfg"
 const START_COINS := 500
-const AVATARS := 4
+const AVATARS := 12
 
 ## Online quick-match arenas. Pot = 4 entry fees, paid out 60 / 30 / 10 % to 1st / 2nd / 3rd.
 const ARENAS: Array[Dictionary] = [

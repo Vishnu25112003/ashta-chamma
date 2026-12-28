@@ -88,7 +88,7 @@ pot split 60 / 30 / 10 %; font Baloo 2 (SIL OFL).
 - tests/menus_shot.gd, hud_shot.gd, extras_shot.gd, throw_ui_shot.gd: screenshots to tests/shots/
 - tests/modes_test.gd: MODE=cpu | lan_host + lan_join | quick (ARENA=n for an arena match; needs a local server)
 
-## Phase 9 — Royal reskin, loading and state pages (done)
+## Phase 9 — Royal reskin, loading and state pages (done; look replaced in Phase 10)
 
 The colours now follow the app logo: indigo-to-plum velvet, gold mandala line-work, gold frames and glossy candy buttons. Only the look changed; the save file and every feature are the same.
 
@@ -97,7 +97,7 @@ The colours now follow the app logo: indigo-to-plum velvet, gold mandala line-wo
   - the `card_*` mode cards and the `btn_royal`, `btn_orange` and `btn_purple` buttons;
   - `bar_top` / `bar_bottom`, `ribbon`, `round_*` buttons and `glow_rays`;
   - the `wifi`, `wifi_off`, `cloud_off` and `search` icons;
-  - from `art/ui/logo_src.png`: `logo`, `logo_title` (the gold title keyed off its background), `logo_board` (art for the arena cards) and the app icons `icon`, `icon_foreground` and `icon_background`.
+  - from `art/ui/logo_src.png` (emblem) and `art/source/logo_title_src.png` (gold title), also on their own with `logo` instead of `royal`: `logo`, `logo_title`, `logo_board` (art for the arena cards) and the app icons `icon`, `icon_foreground` and `icon_background`.
 - **Home layout.**
   - Top bar: avatar and level/XP, the logo title, coins with a "+" button, and a round settings button.
   - Left: round reward buttons with a red "ready" dot and a timer underneath.
@@ -116,3 +116,24 @@ The colours now follow the app logo: indigo-to-plum velvet, gold mandala line-wo
 
   Each page offers Try again, Play offline or Enter a code, and Home. `show_busy()` is the "Connecting… / Finding players…" overlay with Cancel.
 - **Test.** `tests/states_shot.gd` covers the loading-screen handover, the 3D pause, every state page, a real unreachable server and a rejected room code.
+
+## Phase 10: wooden room look, portrait menus (done)
+
+This replaces the Phase 9 purple look. The approved designs are in `docs/mockups/chatgpt_v2/`.
+
+- **Flow.** Loading → Home (Play Online, vs Computer, Play with Friends, Same Wi-Fi, Pass & Play) → Play Online opens the arena page (fee, prizes, PLAY) → lobby → match.
+- **Orientation.** Phones show menus and the lobby in portrait and turn to landscape for the match and its results. A PC window picks the layout from its shape. `UIKit.fit_window()` decides; `HomeUI._build()` rebuilds the pages when it changes.
+- **Art.** `art/source/build_ui.py -- <project> room` draws the panels, bars, buttons, pills, ribbon and logo sizes, and cuts `art/source/chatgpt/icons_sheet.png` and `arenas_sheet.png` into icons and arena pictures. `art/ui/bg_room_tall.png` and `bg_room_wide.png` are used as they are.
+- **Credits.** The room backgrounds, icon sheet, arena pictures and logo were generated with ChatGPT for this project.
+
+## Phase 11: arena cards, avatars, versus screen and new table (done)
+
+The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockups/chatgpt_v2/`.
+
+- **Arena page.** One framed card per arena with the real prizes, XP, fee and rules ("i" opens them). Wide shows all five; portrait shows one, with swipe and peeking neighbours.
+- **Avatars.** 12 portraits (`avatar_0..11`, `Profile.AVATARS`). Computer players get one that suits their name (`Net.BOT_AVATARS`).
+- **Lobby and versus.** `UIKit.player_card()` draws both. `VersusUI` shows entry fees, prize pot, prizes, turn time and lives for 4 s before every match; offline a tap skips it. The server waits `Net.INTRO_SECONDS` before the first turn.
+- **Table.** `bg_match.png` is a picture behind the 3D cloth, pawns and shells, with one fixed camera (`_aim_camera`) that puts your side at the bottom. Player panels sit in the corners and react (`_react`). The 3D people, chairs and room are no longer shown; their models are still in `art/models/`.
+- **Art.** `build_ui.py -- <project> room` also cuts `frames_sheet`, `match_icons_sheet` and `avatars_sheet`. `build_assets.py -- <project> board pawn` makes the cloth (grid drawn over `board_cloth.png`) and the pawn.
+- **Tests.** `tests/match_shot.gd` replaces `reactions_shot` and `face_shot`, which tested the 3D people.
+- **Credits.** The sheets, avatars, cloth and table picture were generated with ChatGPT for this project. The avatars are invented people.

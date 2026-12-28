@@ -23,7 +23,9 @@ const ONLINE_SERVER := "ws://127.0.0.1:9080"
 const MAX_NAME := 16
 const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const BOT_NAMES: Array[String] = ["Ravi (CPU)", "Lakshmi (CPU)", "Arjun (CPU)", "Meena (CPU)"]
+const BOT_AVATARS := {"Ravi": [10, 6, 0], "Lakshmi": [1, 3, 7], "Arjun": [2, 8, 4], "Meena": [11, 5, 9]}  # portraits that suit each name
 const BOT_THINK := 0.8
+const INTRO_SECONDS := 5.5         # versus screen and "X starts" before the first turn (see main.gd)
 const TIMER_GRACE := 1.5          # network + UI slack before the server's turn timer runs out
 const QUICK_MATCH_WAIT := 30.0    # then empty seats are filled with computer players
 const LAN_TAG := "ASHTA1"
@@ -372,7 +374,7 @@ func _h_join_room(pid: int, code: String, player_name: String) -> void:
 
 ## Player info shown to others (level badge, avatar). Clamped: clients can send anything.
 func _h_info(pid: int, level: int, avatar: int) -> void:
-	peer_info[pid] = {"level": clampi(level, 1, MAX_LEVEL), "avatar": clampi(avatar, 0, 3)}
+	peer_info[pid] = {"level": clampi(level, 1, MAX_LEVEL), "avatar": clampi(avatar, 0, Profile.AVATARS - 1)}
 
 
 ## Quick chat: a fixed phrase number only (no free text), at most one line per CHAT_GAP.
@@ -425,11 +427,7 @@ func _add_bot_to(room: Dictionary) -> void:
 			bot_name = n
 			break
 	var taken: Array = room["members"].map(func(m: Dictionary) -> int: return m["avatar"])
-	var av := 0
-	for a in 4:
-		if not taken.has(a):
-			av = a
-			break
+	var av := bot_avatar(bot_name, taken)
 	var lvl := 1 + maxi(0, room["arena"]) * 3 + rng.randi_range(0, 4)  # bots look like arena regulars
 	room["members"].append({"peer": 0, "name": bot_name, "bot": true, "seat": -1, "level": lvl, "avatar": av})
 
@@ -442,6 +440,15 @@ func _h_start(pid: int) -> void:
 		_to(pid, "cl_message", ["Need at least 2 players (add a computer player)"])
 		return
 	_start_room(room)
+
+
+## A portrait for a computer player that suits its name and is not used yet.
+static func bot_avatar(bot_name: String, taken: Array) -> int:
+	var fits: Array = BOT_AVATARS.get(bot_name.get_slice(" ", 0), [0])
+	for a: int in fits:
+		if not taken.has(a):
+			return a
+	return fits[0]
 
 
 func _start_room(room: Dictionary) -> void:
@@ -464,7 +471,7 @@ func _start_room(room: Dictionary) -> void:
 		if not m["bot"]:
 			_to(m["peer"], "cl_game_started", [snap, names, m["seat"], infos])
 	print("room %s started with %d players" % [room["code"], members.size()])
-	_schedule(room, 2.5)
+	_schedule(room, INTRO_SECONDS)
 
 
 func _h_throw(pid: int) -> void:

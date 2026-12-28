@@ -32,8 +32,8 @@ func _initialize() -> void:
 			main._host_lan()
 			if not await _wait(func() -> bool: return main.lobby_panel.visible, 5.0):
 				return _finish("host lobby not shown")
-			print("[lan_host] lobby shows: ", main.lobby_code.text)
-			if not await _wait(func() -> bool: return main.lobby_list.text.contains("Lan Join"), 30.0):
+			print("[lan_host] lobby shows: ", main.lobby_code.get_node("Text").text)
+			if not await _wait(func() -> bool: return main.lobby_names.has("Lan Join"), 30.0):
 				return _finish("joiner never arrived")
 			net.add_bot()
 			await create_timer(0.4).timeout
@@ -53,9 +53,9 @@ func _initialize() -> void:
 				main._online_go("quick")
 			if not await _wait(func() -> bool: return main.lobby_panel.visible, 10.0):
 				return _finish("no quick-match lobby")
-			print("[quick] lobby: ", main.lobby_list.text.replace("\n", " | "))
+			print("[quick] lobby: ", main.lobby_names)
 			await create_timer(2.0).timeout
-			print("[quick] countdown: ", main.lobby_title.text)
+			print("[quick] countdown: ", main.lobby_code.get_node("Text").text)
 			await _shot("quick_lobby")
 	if not await _wait(func() -> bool: return main.state != null, 45.0):
 		return _finish("game never started")

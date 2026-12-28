@@ -2,7 +2,7 @@
 small 3D icons (rendered with Cycles, transparent background). Our own look: carved dark
 wood, polished brass, red felt and cowries.
 
-Run:  blender --background --factory-startup --python art/source/build_ui.py -- <project> [textures] [icons]
+Run:  blender --background --factory-startup --python art/source/build_ui.py -- <project> [textures] [icons] [room] [logo]
 Writes PNGs to art/ui/.
 """
 import math
@@ -156,7 +156,6 @@ def textures():
     button("btn_green", "#62d26f", "#1f8a3a")
     button("btn_red", "#ff6f5e", "#b5231d")
     button("btn_blue", "#5fb0ff", "#2361c4")
-    button("btn_wood", "#8a5a34", "#4b2d18")
     button("btn_grey", "#9a948c", "#5d5852")
     bar("bar_bg", "#1c120b", "#3a281a", inset_shadow=True)
     bar("bar_xp", "#ffe28a", "#e09a1e")
@@ -479,87 +478,33 @@ def icons():
 
 
 
-# ------------------------------------------------------------------ royal look (matches the logo)
-# Deep indigo-to-plum velvet, gold mandala line-work and sparkles, gold frames.
+# ------------------------------------------------------------------ room look (matches the logo)
+# Dark carved wood, maroon and polished gold. The room backdrops, icons and arena pictures are
+# ChatGPT images kept in art/source/chatgpt/ (see sheets()).
 
 GOLD_LINE = "#e6b85a"
 
 
-def mandala(h, w, cx, cy, R, n=12, px=1.3):
-    """Gold line mandala intensity (0..1) centred at (cx, cy), radius R pixels."""
-    y, x = np.mgrid[0:h, 0:w] + 0.5
-    r = np.hypot(x - cx, y - cy) / R
-    th = np.arctan2(y - cy, x - cx)
-    lw = px / R
-
-    def line(dist, k=1.0):
-        return np.exp(-(dist / (k * lw)) ** 2)
-
-    v = np.zeros((h, w))
-    for rr in (0.1, 0.2, 0.43, 0.64, 0.97, 1.0):
-        v = np.maximum(v, line(r - rr))
-    band = lambda a, b: ((r > a) & (r < b)).astype(float)
-    p0 = 0.02 + 0.08 * np.abs(np.cos(4 * th))                         # lotus centre
-    v = np.maximum(v, line(r - p0) * band(0.0, 0.1))
-    p1 = 0.2 + 0.23 * np.abs(np.cos(n * th / 2))                      # round petals
-    v = np.maximum(v, line(r - p1) * band(0.2, 0.43))
-    p1b = 0.2 + 0.16 * np.abs(np.cos(n * th / 2))
-    v = np.maximum(v, 0.7 * line(r - p1b) * band(0.2, 0.43))
-    p2 = 0.43 + 0.21 * np.abs(np.cos(n * th + np.pi / 2)) ** 0.7      # scallops
-    v = np.maximum(v, line(r - p2) * band(0.43, 0.64))
-    p3 = 0.64 + 0.33 * (1 - np.abs(np.sin(n * th / 2))) ** 2.2        # pointed outer petals
-    v = np.maximum(v, line(r - p3) * band(0.64, 0.97))
-    p3b = 0.64 + 0.2 * (1 - np.abs(np.sin(n * th / 2))) ** 2.2
-    v = np.maximum(v, 0.6 * line(r - p3b) * band(0.64, 0.97))
-    dots_a = np.round(th / (np.pi / n)) * (np.pi / n)                 # dot ring between petals
-    dd = np.hypot(r * np.cos(th) - 0.86 * np.cos(dots_a), r * np.sin(th) - 0.86 * np.sin(dots_a))
-    v = np.maximum(v, np.clip(1 - (dd - 0.012) / lw, 0, 1) * band(0.8, 0.92))
-    return v * (r < 1.03)
-
-
-def sparkle(rgba, cx, cy, size, strength):
-    """4-point star with a soft halo, added onto an RGB(A) array in place."""
-    h, w = rgba.shape[:2]
-    s = int(size * 3) + 2
-    x0, x1, y0, y1 = max(0, int(cx) - s), min(w, int(cx) + s), max(0, int(cy) - s), min(h, int(cy) + s)
-    if x0 >= x1 or y0 >= y1:
-        return
-    y, x = np.mgrid[y0:y1, x0:x1] + 0.5
-    dx, dy = np.abs(x - cx), np.abs(y - cy)
-    star = np.exp(-(dx / (size * 0.09)) ** 2 - (dy / size) ** 2) + np.exp(-(dy / (size * 0.09)) ** 2 - (dx / size) ** 2)
-    halo = np.exp(-(dx ** 2 + dy ** 2) / (2 * (size * 0.35) ** 2)) * 0.5
-    a = np.clip((star + halo) * strength, 0, 1)[..., None]
-    rgba[y0:y1, x0:x1, :3] = rgba[y0:y1, x0:x1, :3] * (1 - a) + hexc("#fff1c4") * a
-
-
-def royal_bg(name="bg_royal", w=1600, h=900):
-    y, x = np.mgrid[0:h, 0:w] + 0.5
-    u = np.clip(x / w * 0.75 + y / h * 0.25, 0, 1)[..., None]
-    col = hexc("#16206a") * (1 - u) + hexc("#521552") * u
-    glow = np.exp(-(((x - w * 0.5) / (w * 0.42)) ** 2 + ((y - h * 0.42) / (h * 0.5)) ** 2))[..., None]
-    col = col + hexc("#3b3ab8") * 0.38 * glow
-    vig = np.clip(np.hypot((x - w / 2) / (w * 0.62), (y - h / 2) / (h * 0.62)), 0, 1.4)[..., None]
-    col = col * (1 - 0.45 * vig ** 2.2)
-    m = np.zeros((h, w))
-    for cx, cy, R, k in ((0, 0, h * 0.5, 0.38), (w, 0, h * 0.5, 0.38), (0, h, h * 0.5, 0.32),
-                         (w, h, h * 0.5, 0.32), (w * 0.5, h * 0.46, h * 0.56, 0.09)):
-        m = np.maximum(m, mandala(h, w, cx, cy, R, px=1.6) * k)
-    col = col * (1 - m[..., None]) + hexc(GOLD_LINE) * m[..., None]
-    col = col + 0.012 * blur(rng.normal(0, 1, (h, w)), 1)[..., None]
-    rgba = np.ones((h, w, 4))
-    rgba[..., :3] = col
-    for _ in range(70):                                               # sparkles + dust
-        sx, sy = rng.uniform(0, w), rng.uniform(0, h)
-        big = rng.random() < 0.25
-        sparkle(rgba, sx, sy, rng.uniform(9, 18) if big else rng.uniform(2.5, 5), rng.uniform(0.5, 0.9))
+def gold_button(name, top, bottom, w=128, h=88, r=26, rim=5):
+    """Glossy button with a polished gold rim. r = h / 2 gives a pill."""
+    d, x, y = round_rect_sdf(w, h, 4, 3, w - 4, h - 7, r)
+    ds, _, _ = round_rect_sdf(w, h, 4, 7, w - 4, h - 3, r)
+    v = np.clip((y - 3) / (h - 10), 0, 1)
+    t = v[..., None]
+    face = hexc(top) * (1 - t) + hexc(bottom) * t
+    gd, _, _ = round_rect_sdf(w, h, 6 + rim * 2, 5 + rim * 2, w - 6 - rim * 2, h * 0.47, r * 0.6)
+    face = face + (cov(gd) * 0.16 * np.clip(1 - v * 1.7, 0, 1))[..., None]
+    face = face + (0.12 * np.exp(-((d + rim + 3) / 1.5) ** 2) * (v > 0.5))[..., None]  # light from below
+    inner = cov(d + rim)[..., None]
+    col = brass(v * 0.85 + 0.12 * np.clip(-d / rim, 0, 1)) * (1 - inner) + face * inner
+    col = col * (1 - 0.55 * np.exp(-((d + rim) / 1.1) ** 2))[..., None]
+    col = col * (1 - 0.35 * np.exp(-((d + 0.6) / 0.9) ** 2))[..., None]
+    a = cov(d)
+    sh = np.clip(1 - (ds + 1) / 4, 0, 1) * 0.45
+    rgba = np.zeros((h, w, 4))
+    rgba[..., 3] = a + sh * (1 - a)
+    rgba[..., :3] = np.clip(col, 0, 1) * (a / np.maximum(rgba[..., 3], 1e-4))[..., None]
     save_png(rgba, name)
-
-
-def royal_fill(h, w):
-    y, x = np.mgrid[0:h, 0:w]
-    n = blur(rng.normal(0, 1, (h, w)), 2)
-    t = (y / h)[..., None]
-    return hexc("#283394") * (1 - t) + hexc("#151b5a") * t + 0.03 * n[..., None]
 
 
 def royal_panel(name, w=200, h=200, inset=8, r=34, border=8, fill="royal"):
@@ -567,14 +512,14 @@ def royal_panel(name, w=200, h=200, inset=8, r=34, border=8, fill="royal"):
     ds, _, _ = round_rect_sdf(w, h, inset, inset + 4, w - inset, h - inset + 4, r)
     shadow = np.clip(1 - (ds + 2) / 10, 0, 1) * 0.5
     if fill == "royal":
-        inner = royal_fill(h, w)
+        inner = wood(h, w, "#2c140b", "#381a0d")
     elif fill == "plum":
         n = blur(rng.normal(0, 1, (h, w)), 2)
         t = (y / h)[..., None]
-        inner = hexc("#5c1c66") * (1 - t) + hexc("#33103f") * t + 0.03 * n[..., None]
+        inner = hexc("#7d1a2a") * (1 - t) + hexc("#430c16") * t + 0.03 * n[..., None]
     else:  # inset: dark well
         n = blur(rng.normal(0, 1, (h, w)), 2)
-        inner = hexc("#0e1240") + 0.02 * n[..., None]
+        inner = hexc("#1d0d07") + 0.02 * n[..., None]
     vert = (y - inset) / (h - 2 * inset)
     rim = brass(vert * 0.9 + 0.1 * np.clip(-d / border, 0, 1))
     in_rim = cov(d + border)
@@ -597,33 +542,13 @@ def royal_panel(name, w=200, h=200, inset=8, r=34, border=8, fill="royal"):
     save_png(rgba, name)
 
 
-def card(name, top, bottom, w=240, h=160, r=34, lip=12):
-    """Chunky glossy mode card: light stroke, thick lip, diagonal sheen."""
-    d, x, y = round_rect_sdf(w, h, 5, 4, w - 5, h - 5, r)
-    face_d, _, _ = round_rect_sdf(w, h, 5, 4, w - 5, h - 5 - lip, r)
-    t = np.clip((y - 4) / (h - 9 - lip), 0, 1)[..., None]
-    face = hexc(top) * (1 - t) + hexc(bottom) * t
-    stripes = (np.sin((x + y) * 0.09) > 0.6) * 0.05
-    face = face + stripes[..., None]
-    col = np.where((face_d < 0)[..., None], face, hexc(bottom) * 0.5)
-    gd, _, _ = round_rect_sdf(w, h, 14, 9, w - 14, (h - lip) * 0.48, r * 0.7)
-    col = col + (cov(gd) * 0.22 * np.clip(1 - (y - 9) / ((h - lip) * 0.45), 0, 1))[..., None]
-    col = col * (1 - 0.55 * np.exp(-((d + 1.5) / 1.4) ** 2))[..., None]
-    stroke = np.exp(-((face_d + 4.0) / 1.3) ** 2)
-    col = col * (1 - 0.5 * stroke[..., None]) + hexc("#fff4d0") * 0.5 * stroke[..., None]
-    rgba = np.zeros((h, w, 4))
-    rgba[..., :3] = col
-    rgba[..., 3] = cov(d)
-    save_png(rgba, name)
-
-
 def bar_strip(name, flip=False, w=64, h=110):
-    """Top / bottom bar: indigo velvet with a gold trim edge (stretches horizontally)."""
+    """Top / bottom bar: dark wood with a gold trim edge (stretches horizontally)."""
     y, x = np.mgrid[0:h, 0:w] + 0.5
     yy = h - y if flip else y
     t = (yy / h)[..., None]
-    col = hexc("#1d2470") * (1 - t) + hexc("#0f1445") * t
-    col = col + 0.02 * blur(rng.normal(0, 1, (h, w)), 1)[..., None]
+    grain = 0.5 + 0.5 * np.sin(y * 0.55 + 1.7 * np.sin(y * 0.13))  # same in every column: it stretches sideways
+    col = (hexc("#4a2413") * (1 - t) + hexc("#2a130a") * t) * (0.86 + 0.14 * grain[..., None])
     edge = h - 10
     trim = ((yy > edge) & (yy < edge + 6))
     tv = np.clip((yy - edge) / 6, 0, 1)
@@ -643,15 +568,15 @@ def ribbon(name, w=400, h=104):
     ymid, hh = (34 + h - 8) / 2, (h - 8 - 34) / 2
     tail = (y > 34) & (y < h - 8) & (((x > 4 + 22 * (1 - np.abs(y - ymid) / hh)) & (x < 70)) |
                                      ((x < w - 4 - 22 * (1 - np.abs(y - ymid) / hh)) & (x > w - 70)))
-    rgba[tail, :3] = hexc("#8e1630")
+    rgba[tail, :3] = hexc("#6a1220")
     rgba[tail, 3] = 1
     fold = (y > h - 34) & (y < h - 8) & (((x > 46) & (x < 70) & (y - (h - 34) < (x - 46) * 1.1)) |
                                          ((x < w - 46) & (x > w - 70) & (y - (h - 34) < (w - 46 - x) * 1.1)))
-    rgba[fold, :3] = hexc("#4d0a1a")
+    rgba[fold, :3] = hexc("#37080f")
     rgba[fold, 3] = 1
     d, _, _ = round_rect_sdf(w, h, 46, 8, w - 46, h - 30, 8)
     t = np.clip((y - 8) / (h - 38), 0, 1)[..., None]
-    band = hexc("#e2475f") * (1 - t) + hexc("#a01b35") * t
+    band = hexc("#b52a3c") * (1 - t) + hexc("#6d1220") * t
     band = band + 0.18 * np.clip(1 - (y - 8) / 22, 0, 1)[..., None]
     gold = np.exp(-((d + 4) / 1.6) ** 2)
     band = band * (1 - gold[..., None]) + brass(t[..., 0]) * gold[..., None]
@@ -682,19 +607,6 @@ def round_btn(name, top, bottom, n=160):
     save_png(rgba, name)
 
 
-def rays(name="glow_rays", n=512):
-    y, x = np.mgrid[0:n, 0:n] + 0.5
-    r = np.hypot(x - n / 2, y - n / 2) / (n / 2)
-    th = np.arctan2(y - n / 2, x - n / 2)
-    beams = (0.5 + 0.5 * np.cos(14 * th)) ** 3
-    a = (beams * 0.55 + 0.45) * np.clip(1 - r, 0, 1) ** 1.6
-    a = a * 0.75 + 0.5 * np.exp(-(r / 0.28) ** 2)
-    rgba = np.zeros((n, n, 4))
-    rgba[..., :3] = hexc("#ffe7a0")
-    rgba[..., 3] = np.clip(a, 0, 1)
-    save_png(rgba, name)
-
-
 def flat_icon(name, a_fn, top="#fff1c4", bottom="#e0a63c", n=192, extra=None):
     """Flat 2D icon: coverage from a_fn(x, y, n) -> 0..1, gold gradient, dark outline, shadow."""
     y, x = np.mgrid[0:n, 0:n] + 0.5
@@ -705,13 +617,13 @@ def flat_icon(name, a_fn, top="#fff1c4", bottom="#e0a63c", n=192, extra=None):
     outline = np.clip(grow * 3, 0, 1) * (1 - a)
     shadow = np.roll(np.clip(blur(a, 4) * 2, 0, 1), 5, 0) * 0.5
     rgba = np.zeros((n, n, 4))
-    rgba[..., :3] = col * a[..., None] + hexc("#1a1040") * (1 - a[..., None])
+    rgba[..., :3] = col * a[..., None] + hexc("#241008") * (1 - a[..., None])
     rgba[..., 3] = np.maximum(a, np.maximum(outline, shadow))
     if extra is not None:
         ea, ec = extra(x, y, n)
         ea = np.clip(ea, 0, 1)
         eo = np.clip(blur(ea, 2) * 3, 0, 1) * (1 - ea)
-        rgba[..., :3] = rgba[..., :3] * (1 - eo[..., None]) + hexc("#1a1040") * eo[..., None]
+        rgba[..., :3] = rgba[..., :3] * (1 - eo[..., None]) + hexc("#241008") * eo[..., None]
         rgba[..., :3] = rgba[..., :3] * (1 - ea[..., None]) + hexc(ec) * ea[..., None]
         rgba[..., 3] = np.maximum(rgba[..., 3], np.maximum(ea, eo))
     save_png(rgba, "icon_" + name)
@@ -763,80 +675,154 @@ def _q(x, y, n):
 
 
 def logo_assets():
-    """Logo for the loading screen / app icon, plus crops: gold title and the board art."""
+    """Logo for Home and the loading screen, and the app icons, from art/ui/logo_src.png."""
     global OUT
-    src = bpy.data.images.load(os.path.join(OUT, "logo_src.png"))
-    W, H = src.size
-    px = np.flipud(np.array(src.pixels[:]).reshape(H, W, 4))
 
-    def to_img(arr, nm):
-        h, w = arr.shape[:2]
-        im = bpy.data.images.new(nm, w, h, alpha=True)
-        im.pixels.foreach_set(np.flipud(np.clip(arr, 0, 1)).astype(np.float32).ravel())
-        return im
+    def load(path):
+        im = bpy.data.images.load(path)
+        w, h = im.size
+        return np.flipud(np.array(im.pixels[:]).reshape(h, w, 4))
 
     def scaled(arr, w, h):
-        im = to_img(arr, "tmp")
+        im = bpy.data.images.new("tmp", arr.shape[1], arr.shape[0], alpha=True)
+        im.pixels.foreach_set(np.flipud(np.clip(arr, 0, 1)).astype(np.float32).ravel())
         im.scale(w, h)
         out = np.flipud(np.array(im.pixels[:]).reshape(h, w, 4))
         bpy.data.images.remove(im)
         return out
 
-    save_png(scaled(px, 512, 512), "logo")
-    # title: key the gold letters off the purple background
-    t = px[int(H * 0.675):int(H * 0.945), int(W * 0.14):int(W * 0.87)].copy()
-    key = (t[..., 1] - t[..., 2])
-    t[..., 3] = np.clip((key - 0.1) / 0.12, 0, 1)
-    top = int(t.shape[0] * 0.2)
-    t[:top, :, 3] *= np.clip((t[:top, :, 1] - 0.62) / 0.08, 0, 1)
-    t[-int(t.shape[0] * 0.05):, :, 3] = 0
-    t[..., 3] = np.clip(blur(t[..., 3], 1) * 1.2, 0, 1)
-    save_png(scaled(t, 640, int(640 * t.shape[0] / t.shape[1])), "logo_title")
-    # board art for arena cards
-    b = px[int(H * 0.17):int(H * 0.72), int(W * 0.02):int(W * 0.98)].copy()
-    save_png(scaled(b, 640, int(640 * b.shape[0] / b.shape[1])), "logo_board")
-    # app icons (project root): full logo, and an adaptive foreground with a soft round edge
+    def backdrop(n):
+        """Warm dark glow behind the emblem where it cannot be transparent."""
+        y, x = (np.mgrid[0:n, 0:n] + 0.5) / n * 2 - 1
+        k = np.clip(1 - np.hypot(x, y) / 1.35, 0, 1)[..., None]
+        out = np.ones((n, n, 4))
+        out[..., :3] = hexc("#1c0d12") * (1 - k) + hexc("#7a3a22") * k
+        return out
+
+    def over(top, base):
+        k = top[..., 3:]
+        out = base.copy()
+        out[..., :3] = top[..., :3] * k + base[..., :3] * (1 - k)
+        return out
+
+    px = load(os.path.join(OUT, "logo_src.png"))
+    n = px.shape[0]
+    save_png(scaled(px, 768, 768), "logo")
+    full = over(px, backdrop(n))
+    # app icons (project root); the adaptive foreground stays inside Android's safe circle
     keep = OUT
     OUT = PROJECT
-    save_png(scaled(px, 512, 512), "icon")
+    save_png(scaled(full, 512, 512), "icon")
     fg = np.zeros((432, 432, 4))
-    s = 268
-    lg = scaled(px, s, s)
-    yy, xx = np.mgrid[0:s, 0:s] + 0.5
-    m = np.clip((s / 2 - np.hypot(xx - s / 2, yy - s / 2)) / 10, 0, 1)
-    lg[..., 3] = m
+    s = 280
     o = (432 - s) // 2
-    fg[o:o + s, o:o + s] = lg
+    fg[o:o + s, o:o + s] = scaled(px, s, s)
     save_png(fg, "icon_foreground")
-    bgp = scaled(px[0:int(H * 0.3), 0:int(W * 0.3)], 432, 432)
-    bgp[..., 3] = 1
-    save_png(bgp, "icon_background")
+    save_png(backdrop(432), "icon_background")
     OUT = keep
 
 
-def royal():
-    royal_bg()
+def sheets():
+    """Cuts the ChatGPT sheets in art/source/chatgpt/ into icons and arena pictures."""
+    def load(name):
+        im = bpy.data.images.load(os.path.join(PROJECT, "art", "source", "chatgpt", name))
+        w, h = im.size
+        return np.flipud(np.array(im.pixels[:]).reshape(h, w, 4))
+
+    def fit(arr, w, h, name):
+        im = bpy.data.images.new("tmp", arr.shape[1], arr.shape[0], alpha=True)
+        im.pixels.foreach_set(np.flipud(arr).astype(np.float32).ravel())
+        im.scale(w, h)
+        save_png(np.flipud(np.array(im.pixels[:]).reshape(h, w, 4)), name)
+
+    def keyed(name):
+        px = load(name)
+        r, g, b = px[..., 0], px[..., 1], px[..., 2]
+        px[..., 3] = np.clip(1 - (g - np.maximum(r, b) - 0.06) / 0.4, 0, 1)  # key out the green
+        px[..., 1] = np.minimum(g, np.maximum(r, b))                        # and its spill
+        px[..., 3] *= px[..., 3] > 0.08
+        return px
+
+    def cells(px, cols, rows):
+        """Each cell cropped to its drawing, cut at the emptiest row and column near the grid lines."""
+        H, W = px.shape[:2]
+        rink = px[..., 3].sum(1)
+        ycut = [0] + [H * k // rows - 70 + int(rink[H * k // rows - 70:H * k // rows + 70].argmin()) for k in range(1, rows)] + [H]
+        for i in range(cols * rows):
+            cy, cx = divmod(i, cols)
+            band = px[ycut[cy]:ycut[cy + 1]]
+            ink = band[..., 3].sum(0)
+            x0, x1 = (0 if k == 0 else W if k == cols else W * k // cols - 45 + int(ink[W * k // cols - 45:W * k // cols + 45].argmin())
+                      for k in (cx, cx + 1))
+            c = band[:, x0:x1]
+            ys, xs = np.where(c[..., 3] > 0.3)
+            yield c[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+
+    def square(c, pad=1.06):
+        n = int(max(c.shape[:2]) * pad)
+        sq = np.zeros((n, n, 4))
+        oy, ox = (n - c.shape[0]) // 2, (n - c.shape[1]) // 2
+        sq[oy:oy + c.shape[0], ox:ox + c.shape[1]] = c
+        return sq
+
+    for file, cols, rows, names in (("icons_sheet.png", 6, 3, ICON_SHEET), ("match_icons_sheet.png", 6, 2, MATCH_ICONS)):
+        for name, c in zip(names, cells(keyed(file), cols, rows)):
+            if name == "crest":                                             # wide ornament, not a square icon
+                fit(c, c.shape[1], c.shape[0], name)
+            else:
+                fit(square(c), 224, 224, "icon_" + name)
+    for name, c in zip(FRAMES, cells(keyed("frames_sheet.png"), 3, 2)):
+        if name in ("ring_ornate", "throw_button", "vs"):
+            fit(square(c, 1.0), 400, 400, name)
+        else:                                                               # card frame: smaller, for 9-slice use
+            k = 0.72 if name == "frame_card" else 1.0
+            fit(c, int(c.shape[1] * k), int(c.shape[0] * k), name)
+    px = keyed("avatars_sheet.png")
+    n = px.shape[0] // 3
+    for i in range(12):
+        cy, cx = divmod(i, 4)
+        fit(px[n * cy + 2:n * (cy + 1) - 2, n * cx + 2:n * (cx + 1) - 2], 360, 360, "avatar_%d" % i)
+    px = load("arenas_sheet.png")
+    H, W = px.shape[:2]
+    for i in range(5):                                                      # same order as Profile.ARENAS
+        cy, cx = divmod(i, 3)
+        c = px[H * cy // 2 + 4:H * (cy + 1) // 2 - 4, W * cx // 3 + 4:W * (cx + 1) // 3 - 4]
+        fit(c, c.shape[1], c.shape[0], "arena_%d" % i)
+
+
+ICON_SHEET = ["gift", "shell", "coins", "globe", "pawn", "people",
+              "wifi", "pawns", "bag", "home", "trophy", "profile",
+              "gear", "coin", "star", "laurel", "lock", "back"]
+FRAMES = ["frame_card", "ring_ornate", "throw_button", "plaque", "plaque_laurel", "vs"]
+MATCH_ICONS = ["medal_gold", "medal_silver", "medal_bronze", "xp", "heart", "chat",
+               "pause", "clock", "crown", "crest", "coin_pile", "pawn_white"]
+
+
+def room():
     royal_panel("panel_royal")
     royal_panel("panel_plum", fill="plum")
     royal_panel("panel_inset", fill="inset", border=5, r=24)
-    button("btn_royal", "#8a63f0", "#4b25a6")
-    button("btn_orange", "#ffbe4d", "#e2621b")
-    button("btn_purple", "#c26bf0", "#7a2aa8")
-    card("card_orange", "#ffc04f", "#e5621a")
-    card("card_green", "#6fe07a", "#1f8a3a")
-    card("card_red", "#ff6f6f", "#b41e36")
-    card("card_blue", "#59b8ff", "#2357c9")
-    card("card_purple", "#b97bff", "#5d2bb5")
+    for name, top, bottom in (("royal", "#a3263a", "#560d1a"),
+                              ("red", "#ec4a3f", "#9a1414"), ("green", "#56c23a", "#176b12"),
+                              ("blue", "#2f8df2", "#0a3f9e"), ("orange", "#f79a2b", "#b04c05"),
+                              ("gold", "#ffdf85", "#d9982a"), ("grey", "#8d8177", "#4d433b")):
+        gold_button("btn_" + name, top, bottom)
+    for name, heights, top, bottom in (("maroon", (64, 84, 100, 112, 136), "#a3263a", "#4f0b17"), ("red", (84, 100), "#d3333f", "#7d0f1c"),
+                                       ("green", (64, 84, 100), "#3fa82a", "#0f5a0c"), ("blue", (84, 100), "#2380ec", "#07378f"),
+                                       ("orange", (64, 84, 100), "#ef8a1d", "#a34403")):
+        for h in heights:                                                   # one per height, so the ends stay round
+            gold_button("pill_%s_%d" % (name, h), top, bottom, h + 40, h, (h - 10) / 2, 5 if h < 110 else 6)
     bar_strip("bar_top")
     bar_strip("bar_bottom", flip=True)
     ribbon("ribbon")
-    round_btn("round_purple", "#8a63f0", "#3e1f93")
-    round_btn("round_red", "#ff6f6f", "#9e1830")
-    rays()
-    flat_icon("wifi", _wifi)
-    flat_icon("wifi_off", _wifi, "#c9c6e6", "#7d79a8", extra=_slash)
-    flat_icon("cloud_off", _cloud, "#e9e6ff", "#9a96c8", extra=_cloud_x)
+    round_btn("round_maroon", "#a3263a", "#4f0b17")
+    round_btn("round_wood", "#5e2f19", "#2a120a")
+    round_btn("round_green", "#56c23a", "#176b12")
+    round_btn("round_red", "#ff5a4a", "#a01414")
+    flat_icon("wifi_off", _wifi, "#e9dcc4", "#a08a68", extra=_slash)
+    flat_icon("cloud_off", _cloud, "#f3e8d2", "#b8a283", extra=_cloud_x)
     flat_icon("search", _magnifier)
+    sheets()
     logo_assets()
 
 
@@ -844,6 +830,8 @@ if not ONLY or "textures" in ONLY:
     textures()
 if not ONLY or "icons" in ONLY:
     icons()
-if not ONLY or "royal" in ONLY:
-    royal()
+if not ONLY or "room" in ONLY:
+    room()
+elif "logo" in ONLY:
+    logo_assets()
 print("UI DONE")

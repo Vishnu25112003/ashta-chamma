@@ -554,70 +554,72 @@ def build_throw_button():
 
 # Board layout (must match BoardPath in Godot): 7x7 squares of 1 unit, centred.
 BOARD_CLOTH = 8.6   # cloth size; the grid itself is 7 x 7
+CLOTH_IN = (121, 1132, 125, 1130)  # left, right, top, bottom of the plain inside in board_cloth.png (pixels)
 SAFE = [(3, 6), (6, 3), (3, 0), (0, 3), (1, 1), (5, 1), (1, 5), (5, 5), (3, 3)]
 
 
-def paint_board_texture(n=2048):
-    """Draws the printed cloth: woven canvas, ink grid, X squares, dotted border, cowrie corners.
-    Returns an RGB array in sRGB, row 0 = bottom (Blender image order)."""
+def paint_board_texture(n=1536):
+    """The embroidered cloth picture (art/source/chatgpt/board_cloth.png) with the grid and X
+    squares drawn on it, so they line up with BoardPath. sRGB array, row 0 = bottom."""
     import numpy as np
-    rng = np.random.default_rng(7)
-    px = n / BOARD_CLOTH
-    c = (np.arange(n) + 0.5) / px - BOARD_CLOTH / 2
+    src = bpy.data.images.load(os.path.join(PROJECT, "art", "source", "chatgpt", "board_cloth.png"))
+    w, h = src.size
+    pic = np.array(src.pixels[:]).reshape(h, w, 4)[..., :3]
+    c = (np.arange(n) + 0.5) / n * BOARD_CLOTH - BOARD_CLOTH / 2
+    # Stretch the picture so its plain inside is exactly the 7 x 7 grid plus a thin margin.
+    half = BOARD_CLOTH / 2
+    knots = [-half, -3.56, 3.56, half]
+    u = np.interp(c, knots, [0, CLOTH_IN[0], CLOTH_IN[1], w - 1])
+    v = np.interp(c, knots, [0, h - 1 - CLOTH_IN[3], h - 1 - CLOTH_IN[2], h - 1])
+    u0, v0 = np.minimum(u.astype(int), w - 2), np.minimum(v.astype(int), h - 2)
+    fu, fv = (u - u0)[None, :, None], (v - v0)[:, None, None]
+    top, low = pic[v0 + 1], pic[v0]
+    img = (low[:, u0] * (1 - fu) + low[:, u0 + 1] * fu) * (1 - fv) + (top[:, u0] * (1 - fu) + top[:, u0 + 1] * fu) * fv
+
     x, y = np.meshgrid(c, c)  # x: columns, y: rows (bottom-up)
-    canvas = np.array([0.91, 0.87, 0.78])
-    weave = 0.018 * np.sin(x * px * 1.6) * np.sin(y * px * 1.6) + rng.normal(0, 0.012, (n, n))
-    img = canvas[None, None, :] + weave[..., None]
-    ink = np.array([0.14, 0.12, 0.11])
-    terracotta = np.array([0.62, 0.28, 0.18])
-    mask = np.zeros((n, n), bool)
-    w = 0.045
-    inside = (np.abs(x) <= 3.5 + w / 2) & (np.abs(y) <= 3.5 + w / 2)
+    d = np.full((n, n), 9.0)  # distance to the nearest line
+    inside = (np.abs(x) <= 3.52) & (np.abs(y) <= 3.52)
     for k in range(8):
-        o = k - 3.5
-        mask |= inside & ((np.abs(x - o) < w / 2) | (np.abs(y - o) < w / 2))
+        d = np.minimum(d, np.where(inside, np.minimum(np.abs(x - k + 3.5), np.abs(y - k + 3.5)), 9.0))
     for col, row in SAFE:
-        cx, cy = col - 3, 3 - row  # board row 0 is the far side (+y in Blender)
-        dx, dy = x - cx, y - cy
+        dx, dy = x - (col - 3), y - (3 - row)  # board row 0 is the far side (+y in Blender)
         cell = (np.abs(dx) < 0.5) & (np.abs(dy) < 0.5)
-        mask |= cell & ((np.abs(dx - dy) < w * 0.72) | (np.abs(dx + dy) < w * 0.72))
-    # Double frame and a dotted border band.
-    for r in (3.74, 4.18):
-        frame = (np.maximum(np.abs(x), np.abs(y)) > r - 0.02) & (np.maximum(np.abs(x), np.abs(y)) < r + 0.02)
-        mask |= frame
-    band_r = 3.96
-    on_band = np.abs(np.maximum(np.abs(x), np.abs(y)) - band_r) < 0.05
-    along = np.where(np.abs(x) > np.abs(y), y, x)
-    dots = on_band & (np.abs(((along + 0.15) % 0.3) - 0.15) < 0.04)
-    dot_mask = dots & (np.abs(along) < 3.5)
-    # Cowrie drawings in the four corners of the border band.
-    shell_fill = np.zeros((n, n), bool)
-    shell_line = np.zeros((n, n), bool)
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            cx, cy = band_r * sx, band_r * sy
-            a = math.radians(45 if sx == sy else -45)
-            u = (x - cx) * math.cos(a) + (y - cy) * math.sin(a)
-            v = -(x - cx) * math.sin(a) + (y - cy) * math.cos(a)
-            e = (u / 0.19) ** 2 + (v / 0.125) ** 2
-            shell_fill |= e < 1.0
-            shell_line |= (e > 0.78) & (e < 1.0)
-            shell_line |= (np.abs(v) < 0.012) & (np.abs(u) < 0.13)
-            for t in (-0.08, -0.04, 0.0, 0.04, 0.08):
-                shell_line |= (np.abs(u - t) < 0.008) & (np.abs(v) < 0.035)
-    img[dot_mask] = terracotta
-    img[shell_fill] = np.array([0.96, 0.92, 0.84])
-    ink_noise = rng.uniform(0.85, 1.0, (n, n))[..., None]
-    mask &= ~shell_fill  # frame lines stop at the shells
-    img = np.where((mask | shell_line)[..., None], ink[None, None, :] * (2.0 - ink_noise), img)
-    return np.clip(img, 0, 1)
+        d = np.minimum(d, np.where(cell, np.minimum(np.abs(dx - dy), np.abs(dx + dy)) / math.sqrt(2), 9.0))
+    ink = np.clip((0.022 - d) * n / BOARD_CLOTH + 0.5, 0, 1)[..., None] * 0.92
+    return np.clip(img * (1 - ink) + np.array([0.33, 0.07, 0.07]) * ink, 0, 1)
+
+
+def build_pawn():
+    """Classic turned pawn, white; Godot colours it per player. Base radius 0.2, standing on z = 0."""
+    new_scene()
+    outline = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.05), (0.17, 0.085), (0.13, 0.11), (0.085, 0.2), (0.066, 0.29),
+               (0.11, 0.315), (0.11, 0.335), (0.07, 0.352)]
+    for i in range(9):                                      # round head
+        a = math.radians(-50 + 140 * i / 8)
+        outline.append((max(0.0, 0.125 * math.cos(a)), 0.45 + 0.125 * math.sin(a)))
+    segs = 24
+    verts = [(r * math.cos(math.tau * k / segs), r * math.sin(math.tau * k / segs), z) for r, z in outline for k in range(segs)]
+    faces = [(i * segs + k, i * segs + (k + 1) % segs, (i + 1) * segs + (k + 1) % segs, (i + 1) * segs + k)
+             for i in range(len(outline) - 1) for k in range(segs)]
+    me = bpy.data.meshes.new("Pawn")
+    me.from_pydata(verts, [], faces)
+    o = bpy.data.objects.new("Pawn", me)
+    bpy.context.collection.objects.link(o)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    finish(o, mat("Pawn", "#ffffff", 0.25), True)
+    export("pawn")
 
 
 def build_board():
     """A printed cloth mat that lies flat on the table, with a softly rippled hem."""
     import numpy as np
     new_scene()
-    n = 2048
+    n = 1536
     rgb = paint_board_texture(n)
     image = bpy.data.images.new("BoardCloth", n, n, alpha=False)
     rgba = np.concatenate([rgb, np.ones((n, n, 1))], axis=2).astype(np.float32)
@@ -661,7 +663,7 @@ def build_board():
 
 # The old stylised build_character() people are replaced by build_people.py (MakeHuman).
 BUILDS = {"chair": build_chair, "table": build_table, "pad": build_pad, "room": build_room,
-          "cowrie": build_cowrie, "board": build_board}
+          "cowrie": build_cowrie, "board": build_board, "pawn": build_pawn}
 ONLY = sys.argv[sys.argv.index("--") + 2:] if "--" in sys.argv else []  # e.g. "-- <project> cowrie"
 for key, fn in BUILDS.items():
     if not ONLY or key in ONLY:

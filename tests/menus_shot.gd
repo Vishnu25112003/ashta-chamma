@@ -11,11 +11,15 @@ func _initialize() -> void:
 	await create_timer(1.0).timeout
 	await _shot("m_home")
 	var h: Node = main.home  # untyped: test scripts compile before autoloads exist
-	h._set_arena(1, 1)
+	h.show_page("play")
+	await create_timer(0.3).timeout
+	await _shot("m_arena")
+	h._set_arena(1)
 	await create_timer(0.4).timeout
-	await _shot("m_home_locked")
-	h._set_arena(0, -1)
-	for d in ["open_cpu", "open_pass", "open_friends", "open_wifi", "open_daily", "open_settings"]:
+	await _shot("m_arena_locked")
+	h._set_arena(0)
+	h.show_page("home")
+	for d in ["open_cpu", "open_pass", "open_friends", "open_wifi", "open_daily", "open_settings", "open_rules"]:
 		h.call(d)
 		await create_timer(0.35).timeout
 		await _shot("m_" + d)
@@ -24,9 +28,22 @@ func _initialize() -> void:
 		h.show_page(p)
 		await create_timer(0.35).timeout
 		await _shot("m_page_" + p)
+	# Changing the window shape rebuilds the pages; the shared fields must survive that and reopened dialogs.
+	var wide: bool = root.size.x > root.size.y
+	root.size = Vector2i(500, 900) if wide else Vector2i(1200, 675)
+	await create_timer(0.5).timeout
 	h.show_page("home")
-	print("MENUS DONE")
-	quit(0)
+	h.open_friends()
+	h.close_dialog()
+	await create_timer(0.1).timeout
+	h.open_friends()
+	var ok: bool = root.content_scale_size.x == (720 if wide else 1280) and is_instance_valid(main.code_edit) \
+		and main.code_edit.is_visible_in_tree() and is_instance_valid(main.name_edit) and main.name_edit.is_inside_tree()
+	h.close_dialog()
+	await create_timer(0.3).timeout
+	await _shot("m_home_resized")
+	print("MENUS DONE" if ok else "MENUS FAIL: fields or layout wrong after a resize")
+	quit(0 if ok else 1)
 
 
 func _shot(n: String) -> void:

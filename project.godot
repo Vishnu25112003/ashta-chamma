@@ -7,7 +7,7 @@ config/name="Ashta Chamma"
 run/main_scene="res://scenes/boot.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.png"
-boot_splash/bg_color=Color(0.1, 0.12, 0.38, 1)
+boot_splash/bg_color=Color(0.13, 0.06, 0.035, 1)
 boot_splash/image="res://art/ui/logo.png"
 
 [display]
@@ -16,7 +16,7 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/handheld/orientation=0
+window/handheld/orientation=1
 
 [rendering]
 
