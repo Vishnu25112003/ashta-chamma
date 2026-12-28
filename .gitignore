@@ -1,0 +1,4 @@
+# Android app: over GitHub's 100 MB limit, build it with Godot
+/build/
+# Blender automatic backups
+*.blend1
