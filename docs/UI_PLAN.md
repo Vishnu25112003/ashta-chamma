@@ -158,7 +158,7 @@ The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockup
 - **Profile.** One portrait with a pencil (opens `open_avatars()`), records as tiles, the three items in use.
 - **Collection.** Tabs for pawns, cowries and cloths, 16 items each: 11 for coins from a level on, 5 premium (`inr`). Looks are in `scripts/meta/item_looks.gd`; card pictures: see Phase 15. Never rename an item id: saves store them.
 - **Coin store.** The Shop tab and the + button. Packs in `Profile.COIN_PACKS`. No payment service is connected: `home_ui._buy_with_money()` takes no money and gives nothing. Connect Google Play Billing there.
-- **Wi-Fi codes.** `Net.lan_code()` puts the last two parts of the host's address in the 4 letters, so the code alone finds the host on the same Wi-Fi. No address is shown anywhere; the server address is only `Net.ONLINE_SERVER`.
+- **Wi-Fi codes.** `Net.lan_code()` puts the last two parts of the host's address in the 4 letters, so the code alone finds the host on the same Wi-Fi. No address is shown anywhere; the server address is only `Net.LIVE_SERVER`.
 - **Credits.** `pages_sheet*.png`, `cloths_sheet_*.png` and `skins_sheet.png` in `art/source/chatgpt/` were generated with ChatGPT for this game; `build_ui.py -- <project> room` and `build_assets.py -- <project> items pawn` cut and build them.
 
 ## Phase 15 — sound, rarity, real cowries, opponents' mat (2026-12-28)

@@ -20,8 +20,8 @@ signal account_reply(id: int, reply: Dictionary)  # id 0: news the server sent b
 
 const DEFAULT_PORT := 9080        # game connections (internet server and Wi-Fi host)
 const DISCOVERY_PORT := 9081      # Wi-Fi host announcements
-## Internet server address. Replace with the real address once the server is deployed.
-const ONLINE_SERVER := "ws://127.0.0.1:9080"
+## Internet server address (Render, see docs/FEATURE_PLAN.md). Use online_server(), not this.
+const LIVE_SERVER := "wss://ashta-chamma-server-bpui.onrender.com"
 const WAKE_SECONDS := 70.0        # a sleeping free server needs about a minute to answer
 const MAX_NAME := 16
 const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -89,11 +89,16 @@ func _ready() -> void:
 
 # ================================================================ client API
 
+## Test scripts use a server on this computer, so they never touch real players.
+func online_server() -> String:
+	return LIVE_SERVER if Profile.save_enabled else "ws://127.0.0.1:%d" % DEFAULT_PORT
+
+
 func connect_to(url: String, for_account := false) -> void:
 	quiet = for_account
 	_url = url
 	var peer := WebSocketMultiplayerPeer.new()
-	if url == ONLINE_SERVER:
+	if url == online_server():
 		peer.handshake_timeout = WAKE_SECONDS
 	var err := peer.create_client(url)
 	if err != OK:
@@ -126,7 +131,7 @@ func _ask(op: String, arg: Variant) -> Dictionary:
 	if is_online and not _on_game_server():
 		return {"error": "Finish your Wi-Fi game first"}  # the secret token is for the game server only
 	if not is_online:
-		connect_to(ONLINE_SERVER, true)
+		connect_to(online_server(), true)
 	var give_up := _now() + WAKE_SECONDS
 	while _on_game_server() and not is_connected_to_server() and _now() < give_up:
 		await get_tree().process_frame
@@ -151,7 +156,7 @@ func _ask(op: String, arg: Variant) -> Dictionary:
 
 
 func _on_game_server() -> bool:
-	return is_online and not hosting and _url == ONLINE_SERVER
+	return is_online and not hosting and _url == online_server()
 
 
 ## Starts a Wi-Fi game on this device. Other players on the same Wi-Fi see it in their list.

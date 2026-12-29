@@ -1220,7 +1220,7 @@ func _online_go(op: String) -> void:
 	if op == "join" and code_edit.text.strip_edges().length() != 4:
 		status_label.text = "Enter the 4-letter room code"
 		return
-	_connect_then(op, Net.ONLINE_SERVER)
+	_connect_then(op, Net.online_server())
 
 
 func _connect_then(op: String, url: String) -> void:
@@ -1827,7 +1827,7 @@ func _ordinal(n: int) -> String:
 func start_arena(arena: int) -> void:
 	game_mode = "arena"
 	game_arena = arena
-	_connect_then("quick", Net.ONLINE_SERVER)
+	_connect_then("quick", Net.online_server())
 
 
 ## Lucky Throw: once a day, throw the cowries at your own pad for coins. result: {ups, got}, already

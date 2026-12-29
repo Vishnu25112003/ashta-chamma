@@ -17,11 +17,13 @@ Build from that section; anything under "Open" still needs an answer.
 
 1. [x] Accounts, coins and leaderboard on the server; tested on this computer with a local database.
 2. [x] Server package (`Dockerfile`); tested locally with 512 MB of memory.
-3. [ ] Owner creates the Supabase and Render accounts.
-   - Supabase: run `server/schema.sql` in the SQL editor.
-   - Render: web service from the Dockerfile, with `DATA_URL` = `https://<project>.supabase.co/rest/v1` and
-     `DATA_KEY` = the secret key (`sb_secret_...`). The key goes only into Render, never into the app or git.
-4. [ ] Put the server's `wss://` address in `Net.ONLINE_SERVER`, build the app, test on two phones on different networks.
+3. [ ] Online setup (2026-12-29).
+   - [x] Render: free web service `ashta-chamma-server` (Singapore, Docker, branch `online-accounts`; every push deploys).
+     Address: `ashta-chamma-server-bpui.onrender.com`. It shares the account's 750 free hours a month with the other services.
+   - [x] Supabase: free project `ashta-chamma` (Singapore), `server/schema.sql` has been run, `DATA_URL` is known.
+   - [ ] Owner pastes the Supabase secret key into Render as `DATA_KEY`. Never into the app, git or a chat.
+4. [ ] The game uses the live address (`Net.LIVE_SERVER`; test scripts use a local server). Test it live, build the app,
+   test on two phones on different networks.
 5. [ ] Google sign-in. The database already keeps a backup of level, XP and stats, but the phone overwrites it on
    every contact: signing in on a new phone must load that backup first.
 
