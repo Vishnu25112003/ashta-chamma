@@ -1,6 +1,7 @@
 extends Node
 ## Multiplayer (autoload "Net"). One script, three roles:
 ## - Internet server (dedicated, no graphics): godot --headless --path . -- --server [--port=9080]
+##   (online: see Dockerfile; accounts need DATA_URL and DATA_KEY, see accounts.gd)
 ##   Runs every room for room-code games and quick match.
 ## - Wi-Fi host: a player's own app runs the rooms AND plays (peer id 1). Other apps on the
 ##   same Wi-Fi find it through a UDP broadcast, so no internet server is involved.
@@ -15,11 +16,13 @@ signal chat_received(seat: int, phrase: int)
 signal game_result(result: Dictionary, snapshot: Dictionary)
 signal server_message(text: String)
 signal lan_games_changed(games: Array)
+signal account_reply(id: int, reply: Dictionary)  # id 0: news the server sent by itself
 
 const DEFAULT_PORT := 9080        # game connections (internet server and Wi-Fi host)
 const DISCOVERY_PORT := 9081      # Wi-Fi host announcements
 ## Internet server address. Replace with the real address once the server is deployed.
 const ONLINE_SERVER := "ws://127.0.0.1:9080"
+const WAKE_SECONDS := 70.0        # a sleeping free server needs about a minute to answer
 const MAX_NAME := 16
 const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 const BOT_NAMES: Array[String] = ["Ravi (CPU)", "Lakshmi (CPU)", "Arjun (CPU)", "Meena (CPU)"]
@@ -49,6 +52,12 @@ var lan_games := {}      # "ip" -> {name, code, ip, players, seen}
 var my_info := {"level": 1, "avatar": 0}  # shown to other players (set before joining)
 var peer_info := {}      # server: peer id -> {level, avatar}
 var chat_at := {}        # server: peer id -> time of the last chat line
+var accounts: Accounts   # internet server only
+var quiet := false       # client: connected only for an account request, not for a game
+
+var _url := ""
+var _asking := false
+var _ask_id := 0
 
 
 func _ready() -> void:
@@ -60,11 +69,18 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(func() -> void: _drop("The game host disconnected"))
 	var args := OS.get_cmdline_user_args()
 	if "--server" in args or OS.has_feature("dedicated_server"):
-		var port := DEFAULT_PORT
+		var port := int(OS.get_environment("PORT")) if OS.get_environment("PORT") != "" else DEFAULT_PORT  # hosts like Render set it
 		for a in args:
 			if a.begins_with("--port="):
 				port = int(a.get_slice("=", 1))
 		dedicated = true
+		if OS.get_environment("DATA_URL") != "":
+			accounts = Accounts.new()
+			accounts.url = OS.get_environment("DATA_URL")
+			accounts.key = OS.get_environment("DATA_KEY")
+			add_child(accounts)
+		else:
+			print("DATA_URL is not set: no accounts, so rooms by code work but arenas do not")
 		if _start_rooms_server(port):
 			print("Ashta Chamma server listening on port %d" % port)
 		else:
@@ -73,11 +89,16 @@ func _ready() -> void:
 
 # ================================================================ client API
 
-func connect_to(url: String) -> void:
+func connect_to(url: String, for_account := false) -> void:
+	quiet = for_account
+	_url = url
 	var peer := WebSocketMultiplayerPeer.new()
+	if url == ONLINE_SERVER:
+		peer.handshake_timeout = WAKE_SECONDS
 	var err := peer.create_client(url)
 	if err != OK:
-		connection_lost.emit("Could not connect (%s)" % error_string(err))
+		if not quiet:
+			connection_lost.emit("Could not connect (%s)" % error_string(err))
 		return
 	multiplayer.multiplayer_peer = peer
 	is_online = true
@@ -86,6 +107,51 @@ func connect_to(url: String) -> void:
 func is_connected_to_server() -> bool:
 	return is_online and not hosting and multiplayer.multiplayer_peer != null \
 		and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+## Asks the game server something about this player's account ("sync", "daily", "gift", "lucky", "buy",
+## "leaders") and takes over the coins and items it reports. Connects for it if needed. The reply has
+## "error" if it did not work ("" = cancelled).
+func account(op: String, arg: Variant = null) -> Dictionary:
+	while _asking:
+		await get_tree().process_frame
+	_asking = true
+	var reply := await _ask(op, arg)
+	_asking = false
+	return reply
+
+
+func _ask(op: String, arg: Variant) -> Dictionary:
+	const LOST := {"error": "Can't reach the game server. Check your internet and try again."}
+	if is_online and not _on_game_server():
+		return {"error": "Finish your Wi-Fi game first"}  # the secret token is for the game server only
+	if not is_online:
+		connect_to(ONLINE_SERVER, true)
+	var give_up := _now() + WAKE_SECONDS
+	while _on_game_server() and not is_connected_to_server() and _now() < give_up:
+		await get_tree().process_frame
+	if not _on_game_server():
+		return LOST if quiet else {"error": ""}
+	_ask_id += 1
+	var id := _ask_id
+	var box := {}
+	var got := func(i: int, r: Dictionary) -> void:
+		if i == id:
+			box["reply"] = r
+	account_reply.connect(got)
+	if is_connected_to_server():
+		srv_account.rpc_id(1, id, Profile.token(), op, arg, Profile.backup())
+		give_up = _now() + 30.0
+	while box.is_empty() and is_connected_to_server() and _now() < give_up:
+		await get_tree().process_frame
+	account_reply.disconnect(got)
+	if quiet and _on_game_server():
+		leave()
+	return box.get("reply", LOST)
+
+
+func _on_game_server() -> bool:
+	return is_online and not hosting and _url == ONLINE_SERVER
 
 
 ## Starts a Wi-Fi game on this device. Other players on the same Wi-Fi see it in their list.
@@ -187,7 +253,8 @@ func _drop(reason: String) -> void:
 	print("connection lost: ", reason)
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	is_online = false
-	connection_lost.emit(reason)
+	if not quiet:
+		connection_lost.emit(reason)
 
 
 func _process(delta: float) -> void:
@@ -256,6 +323,14 @@ func cl_message(text: String) -> void:
 	server_message.emit(text)
 
 
+@rpc("authority", "call_remote", "reliable")
+func cl_account(id: int, reply: Dictionary) -> void:
+	if _on_game_server():  # a Wi-Fi host has no say over coins
+		if reply.get("account") is Dictionary:
+			Profile.apply_account(reply["account"])
+		account_reply.emit(id, reply)
+
+
 ## Sends to one player; the host's own player (peer 1) is called directly.
 func _to(peer: int, method: String, args: Array) -> void:
 	if hosting and peer == 1:
@@ -288,6 +363,17 @@ func srv_quick_match(player_name: String, arena: int) -> void:
 func srv_info(level: int, avatar: int) -> void:
 	if is_server:
 		_h_info(multiplayer.get_remote_sender_id(), level, avatar)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_account(id: int, token: String, op: String, arg: Variant, backup: Dictionary) -> void:
+	if not is_server:
+		return
+	var pid := multiplayer.get_remote_sender_id()
+	var reply := {"error": "This server has no accounts"}
+	if accounts:
+		reply = await accounts.handle(pid, token, op, arg, backup, _in_arena)
+	_to(pid, "cl_account", [id, reply])
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -398,9 +484,19 @@ func _h_chat(pid: int, phrase: int) -> void:
 
 func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
 	arena = clampi(arena, 0, ARENA_COUNT - 1)
+	var p: Dictionary = accounts.of_peer.get(pid, {}) if accounts else {}
+	if p.is_empty():
+		_to(pid, "cl_message", ["Your account can't be reached right now. Please try again."])
+		return
+	_leave(pid)
+	if _in_arena(p):
+		_to(pid, "cl_message", ["You are already playing on another phone"])
+		return
+	if not p["profile"].can_enter(arena):
+		_to(pid, "cl_message", ["You can't enter this arena yet"])
+		return
 	for room: Dictionary in rooms.values():
 		if room["public"] and room["state"] == null and room["members"].size() < 4 and room["arena"] == arena:
-			_leave(pid)
 			_add_member(room, pid, player_name)
 			print("peer %d joined quick match %s" % [pid, room["code"]])
 			if room["members"].size() >= 4:
@@ -409,6 +505,21 @@ func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
 				_send_lobby(room)
 			return
 	_h_create(pid, player_name, true, arena)
+
+
+## Does this account have a seat in an arena room (waiting or playing)?
+func _in_arena(p: Dictionary) -> bool:
+	for room: Dictionary in rooms.values():
+		if room["public"]:
+			for m: Dictionary in room["members"]:
+				if not m["bot"] and is_same(accounts.of_peer.get(m["peer"]), p):
+					return true
+	return false
+
+
+## Tells an arena player their new balance.
+func _send_account(pid: int) -> void:
+	_to(pid, "cl_account", [0, {"account": accounts.account_of(accounts.of_peer[pid])}])
 
 
 func _h_add_bot(pid: int) -> void:
@@ -468,6 +579,9 @@ func _start_room(room: Dictionary) -> void:
 	room["state"] = state
 	var snap := state.to_dict()
 	for m: Dictionary in members:
+		if room["public"] and not m["bot"]:
+			accounts.charge(accounts.of_peer[m["peer"]], room["arena"])
+			_send_account(m["peer"])
 		if not m["bot"]:
 			_to(m["peer"], "cl_game_started", [snap, names, m["seat"], infos])
 	print("room %s started with %d players" % [room["code"], members.size()])
@@ -524,6 +638,12 @@ func _broadcast(room: Dictionary, res: Dictionary) -> void:
 	for m: Dictionary in room["members"]:
 		if not m["bot"]:
 			_to(m["peer"], "cl_result", [res, snap])
+	if room["public"] and snap["phase"] == GameState.Phase.GAME_OVER:
+		for m: Dictionary in room["members"]:
+			if not m["bot"]:
+				accounts.finish(accounts.of_peer[m["peer"]], room["arena"], snap["rank"][m["seat"]])
+				_send_account(m["peer"])
+		room["public"] = false  # paid once; the players may now start another game
 	_schedule(room, anim_seconds(res))
 
 
@@ -564,6 +684,8 @@ func _on_peer_left(pid: int) -> void:
 	peer_info.erase(pid)
 	chat_at.erase(pid)
 	_leave(pid)
+	if accounts:
+		accounts.forget(pid)
 
 
 func _leave(pid: int) -> void:

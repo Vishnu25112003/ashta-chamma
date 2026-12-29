@@ -320,7 +320,7 @@ func show_page(p: String) -> void:
 		_pages[k].visible = k == p
 	_style_nav()
 	if p == "leaders":
-		_refresh_leaders()
+		_load_leaders()
 	page_changed.emit(p)
 	_refresh()
 	UIKit.pop_in(_pages[p], 0.18)
@@ -961,23 +961,37 @@ func open_daily() -> void:
 	var claim := UIKit.pill_button("Claim %s" % UIKit.format_coins(st["coins"]) if st["ready"] else "Claimed today", "green", "coin", Vector2(340, 84), 32)
 	claim.disabled = not st["ready"]
 	claim.pressed.connect(func() -> void:
-		var got: int = Profile.claim_daily(Profile.now())
 		close_dialog()
+		var got: int = (await act("daily")).get("got", 0)
 		if got > 0:
 			coin_burst(_daily_tile["button"], got))
 	v.add_child(claim)
 
 
+## Runs a coin action (see Profile.act): on the server once this player has an account there, else on the
+## phone. Shows its own errors; the result then has no "got".
+func act(op: String, arg: Variant = null) -> Dictionary:
+	if not Profile.data["linked"]:
+		return Profile.act(op, arg, Profile.now())
+	show_busy("Connecting to the game server...", Net.leave)
+	var res: Dictionary = await Net.account(op, arg)
+	hide_busy()
+	if res.get("error", "") != "":
+		toast(res["error"], true)
+	return res
+
+
 func _on_gift() -> void:
-	var t: float = Profile.now()
-	var got: int = Profile.claim_gift(t)
+	if Profile.gift_seconds_left(Profile.now()) > 0 and not Profile.rescue_available(Profile.now()):
+		toast("Next free coins in %s" % _gift_tile["sub"].text)
+		return
+	var res := await act("gift")
+	var got: int = res.get("got", 0)
 	if got > 0:
 		coin_burst(_gift_tile["button"], got)
-	elif Profile.rescue_available(t):
-		got = Profile.claim_rescue(t)
-		coin_burst(_gift_tile["button"], got)
-		toast("Out of coins? Here are %d to keep playing." % got)
-	else:
+		if res.has("rescue"):
+			toast("Out of coins? Here are %d to keep playing." % got)
+	elif not res.has("error"):
 		toast("Next free coins in %s" % _gift_tile["sub"].text)
 
 
@@ -985,7 +999,9 @@ func _on_lucky() -> void:
 	if not Profile.lucky_ready(Profile.now()):
 		toast("You've had today's Lucky Throw. Come back tomorrow!")
 		return
-	main.start_lucky_throw()
+	var res := await act("lucky")
+	if res.get("got", 0) > 0:
+		main.start_lucky_throw(res)
 
 
 ## Coins fly from a widget to the coin counter.
@@ -1234,12 +1250,12 @@ func _item_card(it: Dictionary) -> Control:
 	else:
 		b = UIKit.pill_button(price, "orange", "coin", size, 24)
 		b.pressed.connect(func() -> void:
-			if Profile.buy(id):
+			if Profile.data["coins"] < it["price"]:
+				toast("You need %s coins. Tap + for more." % price, true)
+			elif (await act("buy", id)).get("got", 0) > 0:
 				Profile.equip(id)
 				Sfx.play("coin")
-				toast("%s bought. It is on your table now!" % it["name"])
-			else:
-				toast("You need %s coins. Tap + for more." % price, true))
+				toast("%s bought. It is on your table now!" % it["name"]))
 	_put(card, b, Vector2((CARD.x - size.x) / 2, 176 if rich else 196))
 	return card
 
@@ -1290,18 +1306,74 @@ func _refresh_leaders() -> void:
 	_put(hero, UIKit.avatar(d["avatar"], 240, Color("#7a2030"), "ring_ornate"), Vector2(mid - 120, 70))
 	_put(hero, UIKit.icon("res://art/ui/crown.png", 116), Vector2(mid - 58, -6))
 	_put(hero, UIKit.level_badge(d["level"], 78), Vector2(mid + 62, 226))
-	_put(hero, UIKit.plaque(Profile.display_name(), Vector2(330, 76), 30), Vector2(mid - 165, 338))
+	var rank: int = _leaders.get("rank", 0)
+	_put(hero, UIKit.plaque("%s  #%d" % [Profile.display_name(), rank] if rank > 0 else Profile.display_name(), Vector2(330, 76), 26), Vector2(mid - 165, 338))
 	var list := VBoxContainer.new()
 	list.add_theme_constant_override("separation", 12)
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_leaders_body.add_child(list)
-	list.add_child(_section_label("Your best"))
-	for r in [["trophy", "Games won", str(d["wins"])], ["medal_gold", "Podium finishes", str(d["podiums"])],
-			["star", "Level", str(d["level"])], ["coin", "Most coins held", UIKit.format_coins(d["best_coins"])],
-			["heart", "Best win streak", str(d["best_streak"])]]:
-		list.add_child(_stat_row(r[0], r[1], r[2]))
-	_note(list, "World rankings appear here once the online server is live.")
+	list.add_child(_section_label("World ranking"))
+	if _leaders.has("error"):
+		_note(list, _leaders["error"])
+		var again := UIKit.pill_button("Try again", "green", "", Vector2(260, 84), 28)
+		again.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		again.pressed.connect(_load_leaders)
+		list.add_child(again)
+	elif not _leaders.has("top"):
+		_note(list, "Loading the world ranking...")
+	elif _leaders["top"].is_empty():
+		_note(list, "Nobody has won an arena game yet. Be the first!")
+	else:
+		for r: Dictionary in _leaders["top"]:
+			list.add_child(_rank_row(r))
+	if _leaders.has("top") and rank == 0:
+		_note(list, "Win a game in Play Online to get on the list.")
 	_let_scroll(_leaders_body)
+
+
+var _leaders := {}  # the server's last answer: {top, rank} or {error}
+
+
+func _load_leaders() -> void:
+	_leaders.erase("error")
+	_refresh_leaders()
+	var res: Dictionary = await Net.account("leaders")
+	if not res.has("error"):
+		_leaders = res
+	elif not _leaders.has("top"):  # else keep showing the last list
+		_leaders = {"error": res["error"] if res["error"] != "" else "Loading was stopped."}
+	_refresh_leaders()
+
+
+func _rank_row(r: Dictionary) -> Control:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", UIKit.row_box(r["me"], Vector4(24, 6, 34, 10)))
+	p.custom_minimum_size.y = 72 if UIKit.wide else 98
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	p.add_child(h)
+	var side := 48 if UIKit.wide else 68
+	var place: Control
+	if r["rank"] <= 3:
+		place = UIKit.icon(["medal_gold", "medal_silver", "medal_bronze"][r["rank"] - 1], side)
+	else:
+		place = UIKit.label(str(r["rank"]), 26 if UIKit.wide else 32, UIKit.CREAM, 5)
+		(place as Label).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		place.custom_minimum_size.x = side
+	place.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(place)
+	var face := UIKit.avatar(r["avatar"], side)
+	face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(face)
+	var n := UIKit.label(r["name"], 24 if UIKit.wide else 28)
+	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	n.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	n.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	h.add_child(n)
+	var w := UIKit.label("%d win%s" % [r["wins"], "" if r["wins"] == 1 else "s"], 26 if UIKit.wide else 32, UIKit.GOLD, 6)
+	w.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(w)
+	return p
 
 
 func _stat_row(icon_name: String, text: String, value: String) -> Control:
@@ -1405,7 +1477,8 @@ func _build_profile(page: Control) -> void:
 		for r in [["pawns", "Games played", str(games)], ["trophy", "Wins", str(d["wins"])],
 				["star", "Win rate", "%d%%" % (roundi(100.0 * d["wins"] / games) if games > 0 else 0)],
 				["pawn", "Captures", str(d["captures"])], ["medal_gold", "Podiums", str(d["podiums"])],
-				["heart", "Best streak", str(d["best_streak"])]]:
+				["heart", "Best streak", str(d["best_streak"])], ["globe", "Online wins", str(d["online_wins"])],
+				["coin", "Most coins", UIKit.format_coins(d["best_coins"])]]:
 			g.add_child(_stat_tile(r[0], r[1], r[2]))
 		body.add_child(_section_label("In use"))
 		var strip := _grid(body, 3, 12)

@@ -1,8 +1,9 @@
 extends Node
-## Player progress, saved on this device (autoload "Profile"): name, avatar, level and XP,
-## coins, stats, owned / equipped items, daily rewards and settings.
+## Player progress (autoload "Profile"): name, avatar, level and XP, coins, stats, owned / equipped
+## items, daily rewards and settings. Saved on this device. Once the phone has reached the game server
+## ("linked"), the server decides the SERVER_KEYS and this is only a copy of them (see accounts.gd).
 ## Rules and numbers live here as plain functions so tests can check them without a UI.
-## Times are unix seconds; "day" = local calendar day. Functions that depend on time take `now`.
+## Times are unix seconds; "day" = calendar day in India. Functions that depend on time take `now`.
 
 signal changed
 
@@ -85,6 +86,12 @@ const ITEMS: Array[Dictionary] = [
 	{"id": "cloth_brocade", "kind": "cloth", "name": "Gold Brocade", "level": 1, "price": 0, "inr": 49},
 ]
 
+## Decided by the server once linked.
+const SERVER_KEYS: Array[String] = ["coins", "best_coins", "owned", "daily_day", "daily_streak", "gift_at", "lucky_day", "rescue_day"]
+## Decided on the phone (offline games count too); the server keeps a backup. Never rank players by these.
+const PHONE_KEYS: Array[String] = ["name", "avatar", "level", "xp", "games", "wins", "podiums", "captures", "streak", "best_streak", "equipped"]
+const DAY_BIAS := 330 * 60  # the day changes at midnight in India for everyone: phones and server must agree
+
 const RARITIES: Array[String] = ["Common", "Rare", "Epic", "Legendary"]
 
 ## Coin packs for money (rupees), better value as they grow.
@@ -95,6 +102,7 @@ const COIN_PACKS: Array[Dictionary] = [
 
 var data := {}
 var save_enabled := true  # tests turn this off
+var clock_offset := 0.0   # server time minus this phone's time
 
 
 func _ready() -> void:
@@ -114,22 +122,31 @@ static func defaults() -> Dictionary:
 		"owned": ["pawn_classic", "cowrie_ivory", "cloth_cream"],
 		"equipped": {"pawn": "pawn_classic", "cowrie": "cowrie_ivory", "cloth": "cloth_cream"},
 		"daily_day": -1, "daily_streak": 0, "gift_at": 0, "lucky_day": -1, "rescue_day": -1,
-		"arena": 0,
+		"arena": 0, "online_wins": 0,
+		"token": "", "linked": false,  # the secret that opens this account; has the server answered yet?
 		"settings": {"graphics": "auto", "sound": true, "music": true, "vibration": true},
 	}
 
 
 func load_profile() -> void:
-	data = defaults()
 	var cf := ConfigFile.new()
-	if cf.load(SAVE_PATH) == OK:
-		var saved: Variant = cf.get_value("profile", "data", {})
-		if saved is Dictionary:
-			for k: String in saved:
-				if data.has(k) and typeof(saved[k]) == typeof(data[k]):
-					data[k] = saved[k]
-	if not data["settings"].has("graphics"):
-		data["settings"] = defaults()["settings"]
+	var saved: Variant = cf.get_value("profile", "data", {}) if cf.load(SAVE_PATH) == OK else {}
+	data = merged(saved if saved is Dictionary else {})
+
+
+## Defaults overlaid with saved values of the right type. (JSON has no whole numbers, so floats are
+## accepted for them.)
+static func merged(saved: Dictionary) -> Dictionary:
+	var out := defaults()
+	for k: String in saved:
+		if out.has(k):
+			if typeof(out[k]) == TYPE_INT and typeof(saved[k]) == TYPE_FLOAT:
+				out[k] = int(saved[k])
+			elif typeof(saved[k]) == typeof(out[k]):
+				out[k] = saved[k]
+	if not out["settings"].has("graphics"):
+		out["settings"] = defaults()["settings"]
+	return out
 
 
 func save() -> void:
@@ -139,6 +156,83 @@ func save() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("profile", "data", data)
 	cf.save(SAVE_PATH)
+
+
+# ---------------------------------------------------------------- account (see accounts.gd)
+
+func _part(keys: Array[String]) -> Dictionary:
+	var out := {}
+	for k in keys:
+		out[k] = data[k]
+	return out
+
+
+func backup() -> Dictionary:
+	return _part(PHONE_KEYS)
+
+
+func server_part() -> Dictionary:
+	return _part(SERVER_KEYS)
+
+
+## Server: what is stored in the database.
+func cloud_data() -> Dictionary:
+	return _part(SERVER_KEYS + PHONE_KEYS)
+
+
+## Server: takes over what the phone decides. The phone can send anything, so check every value.
+func accept_backup(b: Dictionary) -> void:
+	for k in PHONE_KEYS:
+		if typeof(data[k]) == TYPE_INT and typeof(b.get(k)) == TYPE_INT:
+			data[k] = clampi(b[k], 0, 1_000_000_000)
+	data["avatar"] = mini(data["avatar"], AVATARS - 1)
+	data["level"] = clampi(data["level"], 1, 999)
+	if b.get("name") is String:
+		data["name"] = b["name"].strip_edges().left(16)
+	if b.get("equipped") is Dictionary:
+		for kind: String in data["equipped"]:
+			var id: Variant = b["equipped"].get(kind)
+			if id is String and owns(id) and item(id)["kind"] == kind:
+				data["equipped"][kind] = id
+
+
+## Phone: takes over what the server decides.
+func apply_account(a: Dictionary) -> void:
+	for k: String in SERVER_KEYS + (["online_wins"] as Array[String]):
+		if typeof(a.get(k)) == typeof(data[k]):
+			data[k] = a[k]
+	clock_offset = float(a.get("now", now())) - Time.get_unix_time_from_system()
+	for kind: String in data["equipped"]:
+		if not owns(data["equipped"][kind]):
+			data["equipped"][kind] = defaults()["equipped"][kind]
+	data["linked"] = true
+	save()
+
+
+## The secret that opens this player's account, made on first use.
+func token() -> String:
+	if data["token"] == "":
+		data["token"] = Crypto.new().generate_random_bytes(32).hex_encode()
+		save()
+	return data["token"]
+
+
+## Everything that gives or spends coins outside a game. Runs on the server for linked players, else here.
+func act(op: String, arg: Variant, t: float) -> Dictionary:
+	match op:
+		"daily":
+			return {"got": claim_daily(t)}
+		"gift":
+			var got := claim_gift(t)
+			return {"got": got} if got > 0 else {"got": claim_rescue(t), "rescue": true}
+		"lucky":
+			var ups := 0
+			for i in GameRules.COWRIES:
+				ups += randi() % 2
+			return {"ups": ups, "got": claim_lucky(8 if ups == 0 else ups, t)}
+		"buy":
+			return {"got": 1 if arg is String and buy(arg) else 0}
+	return {"error": "Please update the game"}
 
 
 # ---------------------------------------------------------------- levels and XP
@@ -193,13 +287,6 @@ func can_enter(arena: int) -> bool:
 	return arena_unlocked(arena) and data["coins"] >= ARENAS[arena]["fee"]
 
 
-func pay_fee(arena: int) -> bool:
-	if not can_enter(arena):
-		return false
-	add_coins(-ARENAS[arena]["fee"])
-	return true
-
-
 func add_coins(n: int) -> void:
 	data["coins"] = maxi(0, data["coins"] + n)
 	data["best_coins"] = maxi(data["best_coins"], data["coins"])
@@ -208,6 +295,7 @@ func add_coins(n: int) -> void:
 
 ## Records a finished game. mode: "arena" (fee paid, prize by rank), "friends" (full XP, no coins),
 ## "practice" (vs Computer / Pass & Play: half XP). Returns what was earned, for the results screen.
+## The coins are only reported: the server has already paid them (accounts.gd).
 func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictionary:
 	var coins := prize(arena, rank) if mode == "arena" else 0
 	var xp := game_xp(rank, captures, mode == "practice")
@@ -224,8 +312,6 @@ func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictiona
 	if rank >= 1 and rank <= 3:
 		data["podiums"] += 1
 	var levels := add_xp(xp)
-	data["coins"] += coins
-	data["best_coins"] = maxi(data["best_coins"], data["coins"])
 	save()
 	var unlocks: Array[String] = []
 	for l in levels:
@@ -237,12 +323,11 @@ func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictiona
 # ---------------------------------------------------------------- rewards
 
 static func day_of(unix: float) -> int:
-	var bias: int = Time.get_time_zone_from_system().get("bias", 0)  # minutes east of UTC
-	return floori((unix + bias * 60) / 86400.0)
+	return floori((unix + DAY_BIAS) / 86400.0)
 
 
 func now() -> float:
-	return Time.get_unix_time_from_system()
+	return Time.get_unix_time_from_system() + clock_offset
 
 
 ## Daily reward: {ready, day (0-6 index of the reward to claim), coins}.
@@ -274,7 +359,7 @@ func gift_seconds_left(t: float) -> int:
 func claim_gift(t: float) -> int:
 	if gift_seconds_left(t) > 0:
 		return 0
-	data["gift_at"] = t + GIFT_SECONDS
+	data["gift_at"] = int(t) + GIFT_SECONDS
 	add_coins(GIFT_COINS)
 	return GIFT_COINS
 

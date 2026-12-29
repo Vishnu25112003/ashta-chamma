@@ -1,0 +1,10 @@
+.git
+.claude
+build
+docs
+tests
+art/source
+**/*.blend
+.env*
+.godot/editor
+.godot/exported

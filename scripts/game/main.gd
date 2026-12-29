@@ -96,6 +96,7 @@ var sun: DirectionalLight3D
 var board_node: Node3D
 var pad_node: Node3D
 var lucky_active := false
+var lucky_result := {}
 var _fps_t := 0.0
 var world_env: Environment
 var _retry := Callable()  # repeats the last online attempt (offline / server pages)
@@ -121,6 +122,8 @@ func _ready() -> void:
 	_build_cowries()
 	_build_ui()
 	_show_menu()
+	if Profile.save_enabled:  # not in tests: every sync of a new player makes an account
+		Net.account("sync")
 
 
 # ---------------------------------------------------------------- world
@@ -466,8 +469,6 @@ func _on_online_start(snapshot: Dictionary, names: Array, seat: int, infos: Arra
 		if names[s] != "":
 			seat_names[s] = names[s]
 	lobby_panel.visible = false
-	if game_mode == "arena" and not Profile.pay_fee(game_arena):
-		game_mode = "friends"  # cannot happen normally (checked before matching); play without stakes
 	var snap_state := GameState.from_dict(snapshot)
 	var known := {}
 	seat_level.clear()
@@ -1226,6 +1227,7 @@ func _connect_then(op: String, url: String) -> void:
 	if Net.hosting:
 		Net.leave()
 	pending_op = op
+	Net.quiet = false  # a connection opened for an account request may be reused: keep it now
 	if Net.is_connected_to_server():
 		_on_net_connected()
 		return
@@ -1247,6 +1249,12 @@ func _on_net_connected() -> void:
 		"join":
 			Net.join_room(code_edit.text, player_name)
 		"quick":
+			var reply := await Net.account("sync")  # the server must know the account before it takes a fee
+			if reply.has("error"):
+				if reply["error"] != "" and Net.is_online:
+					Net.leave()
+					_on_net_lost("Could not open your account")
+				return
 			Net.quick_match(player_name, game_arena if game_mode == "arena" else 0)
 		_:
 			if pending_op.begins_with("lan:"):
@@ -1822,10 +1830,12 @@ func start_arena(arena: int) -> void:
 	_connect_then("quick", Net.ONLINE_SERVER)
 
 
-## Lucky Throw: once a day, throw the cowries at your own pad for coins.
-func start_lucky_throw() -> void:
+## Lucky Throw: once a day, throw the cowries at your own pad for coins. result: {ups, got}, already
+## decided and paid (Profile.act); the throw shows it.
+func start_lucky_throw(result: Dictionary) -> void:
 	if lucky_active:
 		return
+	lucky_result = result
 	lucky_active = true
 	home.visible = false
 	_layout_match()
@@ -1842,13 +1852,10 @@ func start_lucky_throw() -> void:
 
 func _lucky_go() -> void:
 	_set_throw_enabled(false)
-	var ups := 0
-	for i in GameRules.COWRIES:
-		if randf() < 0.5:
-			ups += 1
+	var ups: int = lucky_result["ups"]
 	var value := 8 if ups == 0 else ups
 	await _animate_cowries(0, ups)
-	var got: int = Profile.claim_lucky(value, Profile.now())
+	var got: int = lucky_result["got"]
 	var what: String = {8: "ASHTA!", 4: "CHAMMA!"}.get(value, "%d up" % value)
 	await _show_banner("%s  +%d coins" % [what, got], Color("#ffd35c"), 1.4)
 	bottom_bar.visible = false

@@ -28,9 +28,9 @@ func _initialize() -> void:
 		main._online_go("create")
 		if not await _wait(func() -> bool: return main.lobby_panel.visible, 10.0):
 			return _finish("never reached lobby")
-		FileAccess.open(room_file, FileAccess.WRITE).store_string(main.lobby_code.text)
-		print("[host] room ", main.lobby_code.text)
-		if not await _wait(func() -> bool: return main.lobby_list.text.contains("Joiner"), 20.0):
+		FileAccess.open(room_file, FileAccess.WRITE).store_string(main.lobby_code.get_node("Text").text)
+		print("[host] room ", main.lobby_code.get_node("Text").text)
+		if not await _wait(func() -> bool: return main.lobby_names.has("Joiner"), 20.0):
 			return _finish("joiner never arrived")
 		net.add_bot()
 		await create_timer(0.5).timeout

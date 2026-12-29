@@ -10,7 +10,7 @@ const TESTS := [
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
-	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code",
+	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data",
 ]
 
 
@@ -117,18 +117,17 @@ func test_profile_arena_game() -> bool:
 	eq(p.prize(4, 2), 30000, "durbar 2nd prize")
 	eq(p.prize(0, 4), 0, "4th wins nothing")
 	eq(p.can_enter(1), false, "town locked at level 1")
-	eq(p.pay_fee(0), true, "pays village fee")
-	eq(p.data["coins"], 450, "fee taken")
+	eq(p.can_enter(0), true, "village open")
 	var r: Dictionary = p.record_game(1, 1, "arena", 0)
-	eq(r["coins"], 120, "prize paid")
-	eq(p.data["coins"], 570, "coins after win")
+	eq(r["coins"], 120, "prize reported")
+	eq(p.data["coins"], 500, "the server pays it, not the phone")
 	eq(r["xp"], 65, "xp for win + capture")
 	eq([p.data["wins"], p.data["games"], p.data["streak"]], [1, 1, 1], "stats")
 	p.record_game(4, 0, "practice")
 	eq(p.data["streak"], 0, "streak broken")
-	eq(p.data["coins"], 570, "practice pays no coins")
+	eq(p.data["coins"], 500, "practice pays no coins")
 	p.data["coins"] = 10
-	eq(p.pay_fee(0), false, "cannot pay without coins")
+	eq(p.can_enter(0), false, "cannot enter without coins")
 	p.free()
 	return true
 
@@ -182,6 +181,28 @@ func test_items() -> bool:
 		eq(count[kind] >= 15 and count[kind] <= 20, true, "15 to 20 items: " + kind)
 	for id in ["pawn_glass", "pawn_brass", "pawn_marble", "cowrie_golden", "cowrie_rose", "cowrie_onyx", "cloth_indigo", "cloth_saffron", "cloth_emerald"]:
 		eq(ids.has(id), true, "items from older saves still exist: " + id)
+	p.free()
+	return true
+
+
+func test_account_data() -> bool:
+	var p := fresh_profile()
+	p.act("gift", null, 1.8e9 + 0.5)
+	var back: Dictionary = p.merged(JSON.parse_string(JSON.stringify(p.data)))
+	eq(back, p.data, "account data survives the database (the free coins timer too)")
+	p.accept_backup({"level": 7, "coins": 999999, "owned": ["pawn_maharaja"], "avatar": 99, "wins": -5, "xp": "x",
+		"name": "A very long name indeed", "equipped": {"pawn": "pawn_maharaja", "cloth": "cowrie_ivory"}})
+	eq([p.data["coins"], p.data["owned"].size()], [600, 3], "a phone cannot give itself coins or items")
+	eq([p.data["level"], p.data["avatar"], p.data["wins"], p.data["xp"]], [7, p.AVATARS - 1, 0, 0], "values are checked")
+	eq([p.data["name"].length(), p.equipped("pawn"), p.equipped("cloth")], [16, "pawn_classic", "cloth_cream"], "name and equipped are checked")
+	p.data["owned"].append("pawn_glass")
+	p.equip("pawn_glass")
+	var server := fresh_profile()
+	server.data["coins"] = 42
+	p.apply_account(server.server_part())
+	eq([p.data["coins"], p.equipped("pawn"), p.data["linked"]], [42, "pawn_classic", true], "the server's coins and items win")
+	eq(p.token().length(), 64, "token")
+	server.free()
 	p.free()
 	return true
 

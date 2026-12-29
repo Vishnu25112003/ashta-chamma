@@ -12,7 +12,7 @@ func _initialize() -> void:
 	await create_timer(0.8).timeout
 	var prof: Node = root.get_node("Profile")
 	var coins0: int = prof.data["coins"]
-	main.start_lucky_throw()
+	main.start_lucky_throw(root.get_node("Profile").act("lucky", null, root.get_node("Profile").now()))
 	await create_timer(1.2).timeout
 	await _shot("x_lucky_ready")
 	main._on_throw_pressed()
