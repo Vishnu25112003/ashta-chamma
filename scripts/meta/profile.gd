@@ -28,6 +28,12 @@ const XP_PER_CAPTURE := 5
 const DAILY_COINS: Array[int] = [100, 150, 200, 300, 400, 500, 1000]
 const GIFT_COINS := 100
 const GIFT_SECONDS := 4 * 3600
+## Daily tasks, counted in every mode. key = what record_game() counts.
+const TASKS: Array[Dictionary] = [
+	{"id": "play", "text": "Play 2 games", "key": "task_games", "goal": 2, "coins": 50},
+	{"id": "win", "text": "Win 1 game", "key": "task_wins", "goal": 1, "coins": 100},
+	{"id": "cut", "text": "Capture 3 pawns", "key": "task_captures", "goal": 3, "coins": 50},
+]
 const LUCKY_COINS := {1: 25, 2: 50, 3: 100, 4: 200, 8: 500}  # by throw value
 const RESCUE_COINS := 100
 const RESCUE_BELOW := 50
@@ -87,9 +93,10 @@ const ITEMS: Array[Dictionary] = [
 ]
 
 ## Decided by the server once linked.
-const SERVER_KEYS: Array[String] = ["coins", "best_coins", "owned", "daily_day", "daily_streak", "gift_at", "lucky_day", "rescue_day"]
+const SERVER_KEYS: Array[String] = ["coins", "best_coins", "owned", "daily_day", "daily_streak", "gift_at", "lucky_day", "rescue_day", "tasks_day", "tasks_claimed"]
 ## Decided on the phone (offline games count too); the server keeps a backup. Never rank players by these.
-const PHONE_KEYS: Array[String] = ["name", "avatar", "level", "xp", "games", "wins", "podiums", "captures", "streak", "best_streak", "equipped"]
+const PHONE_KEYS: Array[String] = ["name", "avatar", "level", "xp", "games", "wins", "podiums", "captures", "streak", "best_streak", "equipped",
+	"task_day", "task_games", "task_wins", "task_captures"]
 const DAY_BIAS := 330 * 60  # the day changes at midnight in India for everyone: phones and server must agree
 
 const RARITIES: Array[String] = ["Common", "Rare", "Epic", "Legendary"]
@@ -122,6 +129,8 @@ static func defaults() -> Dictionary:
 		"owned": ["pawn_classic", "cowrie_ivory", "cloth_cream"],
 		"equipped": {"pawn": "pawn_classic", "cowrie": "cowrie_ivory", "cloth": "cloth_cream"},
 		"daily_day": -1, "daily_streak": 0, "gift_at": 0, "lucky_day": -1, "rescue_day": -1,
+		"tasks_day": -1, "tasks_claimed": [],  # paid on this day
+		"task_day": -1, "task_games": 0, "task_wins": 0, "task_captures": 0,  # progress on this day
 		"arena": 0, "online_wins": 0,
 		"token": "", "linked": false,  # the secret that opens this account; has the server answered yet?
 		"settings": {"graphics": "auto", "sound": true, "music": true, "vibration": true},
@@ -230,6 +239,8 @@ func act(op: String, arg: Variant, t: float) -> Dictionary:
 			for i in GameRules.COWRIES:
 				ups += randi() % 2
 			return {"ups": ups, "got": claim_lucky(8 if ups == 0 else ups, t)}
+		"task":
+			return {"got": claim_task(arg, t) if arg is String else 0}
 		"buy":
 			return {"got": 1 if arg is String and buy(arg) else 0}
 	return {"error": "Please update the game"}
@@ -292,15 +303,23 @@ func add_coins(n: int) -> void:
 
 
 ## Records a finished game. mode: "arena" (fee paid, prize by rank), "friends" (full XP, no coins),
-## "practice" (vs Computer / Pass & Play: half XP). Returns what was earned, for the results screen.
+## "practice" (vs Computer / Pass & Play: half XP), "training" (arena against a computer: the same). Returns what was earned, for the results screen.
 ## The coins are only reported: the server has already paid them (accounts.gd).
 func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictionary:
 	var coins := prize(arena, rank) if mode == "arena" else 0
-	var xp := game_xp(rank, captures, mode == "practice")
+	var xp := game_xp(rank, captures, mode in ["practice", "training"])
 	var level_before: int = data["level"]
 	var xp_before: int = data["xp"]
 	data["games"] += 1
 	data["captures"] += captures
+	var today := day_of(now())
+	if data["task_day"] != today:
+		data["task_day"] = today
+		for task: Dictionary in TASKS:
+			data[task["key"]] = 0
+	data["task_games"] += 1
+	data["task_wins"] += 1 if rank == 1 else 0
+	data["task_captures"] += captures
 	if rank == 1:
 		data["wins"] += 1
 		data["streak"] += 1
@@ -348,6 +367,31 @@ func claim_daily(t: float) -> int:
 	data["daily_day"] = today
 	add_coins(st["coins"])
 	return st["coins"]
+
+
+## Today's tasks: TASKS with {done (how far), claimed, ready}.
+func tasks(t: float) -> Array[Dictionary]:
+	var today := day_of(t)
+	var out: Array[Dictionary] = []
+	for task: Dictionary in TASKS:
+		var done: int = mini(data[task["key"]], task["goal"]) if data["task_day"] == today else 0
+		var claimed: bool = data["tasks_day"] == today and data["tasks_claimed"].has(task["id"])
+		out.append(task.merged({"done": done, "claimed": claimed, "ready": done >= task["goal"] and not claimed}))
+	return out
+
+
+## shortcut: the phone reports the progress (offline games count too), so a cheat can take one day's
+## tasks, 200 coins, every day. Count online games only if that starts to matter.
+func claim_task(id: String, t: float) -> int:
+	for task in tasks(t):
+		if task["id"] == id and task["ready"]:
+			if data["tasks_day"] != day_of(t):
+				data["tasks_day"] = day_of(t)
+				data["tasks_claimed"] = []
+			data["tasks_claimed"].append(id)
+			add_coins(task["coins"])
+			return task["coins"]
+	return 0
 
 
 func gift_seconds_left(t: float) -> int:

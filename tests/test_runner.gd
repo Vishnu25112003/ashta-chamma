@@ -10,7 +10,7 @@ const TESTS := [
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
-	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data",
+	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data", "test_daily_tasks",
 ]
 
 
@@ -122,6 +122,7 @@ func test_profile_arena_game() -> bool:
 	eq(r["coins"], 100, "prize reported")
 	eq(p.data["coins"], 500, "the server pays it, not the phone")
 	eq(r["xp"], 65, "xp for win + capture")
+	eq(fresh_profile().record_game(1, 0, "training", 0)["coins"], 0, "training wins no coins")
 	eq([p.data["wins"], p.data["games"], p.data["streak"]], [1, 1, 1], "stats")
 	p.record_game(4, 0, "practice")
 	eq(p.data["streak"], 0, "streak broken")
@@ -202,6 +203,27 @@ func test_account_data() -> bool:
 	p.apply_account(server.server_part())
 	eq([p.data["coins"], p.equipped("pawn"), p.data["linked"]], [42, "pawn_classic", true], "the server's coins and items win")
 	eq(p.token().length(), 64, "token")
+	server.free()
+	p.free()
+	return true
+
+
+func test_daily_tasks() -> bool:
+	var p := fresh_profile()
+	var t: float = p.now()
+	eq(p.act("task", "play", t)["got"], 0, "nothing to claim before playing")
+	p.record_game(1, 2, "practice")
+	p.record_game(2, 5, "training")
+	eq(p.tasks(t).map(func(k: Dictionary) -> int: return k["done"]), [2, 1, 3], "every mode counts; progress stops at the goal")
+	var server := fresh_profile()
+	server.accept_backup(p.backup())
+	eq([server.act("task", "play", t)["got"], server.act("task", "win", t)["got"], server.act("task", "cut", t)["got"]], [50, 100, 50], "the server pays each task")
+	eq([server.act("task", "win", t)["got"], server.act("task", "x", t)["got"], server.act("task", null, t)["got"]], [0, 0, 0], "once, and only real tasks")
+	eq(server.data["coins"], 700, "coins added")
+	p.apply_account(server.server_part())
+	eq(p.tasks(t).any(func(k: Dictionary) -> bool: return k["ready"]), false, "the phone sees them as claimed")
+	eq(p.tasks(t + 86400)[0]["done"], 0, "a new day starts from zero")
+	eq(server.act("task", "win", t + 86400)["got"], 0, "yesterday's progress does not pay again")
 	server.free()
 	p.free()
 	return true

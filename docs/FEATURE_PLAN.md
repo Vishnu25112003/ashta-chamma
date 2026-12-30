@@ -13,6 +13,11 @@ Build from that section; anything under "Open" still needs an answer.
 - **Leaderboard:** worldwide, ranked by online (arena) wins, all time.
 - **Free coins:** today's amounts stay.
 - **Arenas:** 2 players, the winner takes both entry fees (2026-12-30). A 4-player match took 30 to 40 minutes, 2 players about 12.
+- **Computer opponents online are training only** (2026-12-30): if nobody joins an arena within 30 s, the computer plays,
+  is shown as COMPUTER, and there is no entry fee, no prize and no win for the leaderboard. Half XP.
+- **Leaderboard counts wins against real players only.** If a real opponent leaves mid-match, the match still counts.
+- **Daily tasks** (2026-12-30), every mode counts, new at midnight in India: play 2 games (50), win 1 (100),
+  capture 3 pawns (50). The phone reports the progress, the server pays each task once a day.
 - **Lost connection:** the turn timer waits up to 60 s per match, the game reconnects by itself and the seat is kept
   for 60 s; then a computer takes over. An arena winner is paid even while away. Test: `tests/rejoin_test.gd`.
   Not covered: closing the app and opening it again does not return to the match.
@@ -41,11 +46,6 @@ Build from that section; anything under "Open" still needs an answer.
 - After that, collecting or spending coins needs internet. Offline modes do not.
 - The reward day changes at midnight in India for everyone.
 - Test: `tests/accounts_test.gd` (needs PostgREST in front of a test database with `server/schema.sql`).
-
-## Open
-
-- **Leaderboard:** should wins against computer players (empty arena seats) count? Today they do.
-- **Daily tasks:** which tasks and rewards, and which modes count.
 
 ## Not discussed yet
 

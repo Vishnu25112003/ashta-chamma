@@ -30,6 +30,7 @@ var _card_holder: Control
 var _card_size := Vector2.ZERO
 var _arena_dots: HBoxContainer
 var _gift_tile: Dictionary
+var _tasks_tile: Dictionary
 var _daily_tile: Dictionary
 var _lucky_tile: Dictionary
 var _overlay: Control
@@ -341,22 +342,28 @@ func _build_home(page: Control) -> void:
 	logo.size_flags_stretch_ratio = 5.0
 	col.add_child(logo)
 
-	# Round reward buttons: a row under the logo, or a column on the left of a wide window
+	# Round reward buttons: a row under the logo, or two on each side of a wide window
 	var rewards := BoxContainer.new()
-	rewards.vertical = UIKit.wide
+	var rewards_2 := rewards
 	rewards.alignment = BoxContainer.ALIGNMENT_CENTER
 	if UIKit.wide:
-		rewards.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-		rewards.grow_vertical = Control.GROW_DIRECTION_BOTH
+		rewards_2 = BoxContainer.new()
+		for side: BoxContainer in [rewards, rewards_2]:
+			side.vertical = true
+			side.set_anchors_preset(Control.PRESET_CENTER_LEFT if side == rewards else Control.PRESET_CENTER_RIGHT)
+			side.grow_vertical = Control.GROW_DIRECTION_BOTH
+			side.add_theme_constant_override("separation", 14)
+			page.add_child(side)
 		rewards.offset_left = 120
-		rewards.add_theme_constant_override("separation", 2)
-		page.add_child(rewards)
+		rewards_2.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		rewards_2.offset_right = -120
 	else:
-		rewards.add_theme_constant_override("separation", 24)
+		rewards.add_theme_constant_override("separation", 8)
 		col.add_child(rewards)
 	_daily_tile = _reward_tile(rewards, "gift", "Daily Reward", open_daily)
-	_lucky_tile = _reward_tile(rewards, "shell", "Lucky Throw", _on_lucky)
-	_gift_tile = _reward_tile(rewards, "coins", "Free Coins", _on_gift)
+	_tasks_tile = _reward_tile(rewards, "star", "Daily Tasks", open_tasks)
+	_lucky_tile = _reward_tile(rewards_2, "shell", "Lucky Throw", _on_lucky)
+	_gift_tile = _reward_tile(rewards_2, "coins", "Free Coins", _on_gift)
 
 	var online := UIKit.pill_button("Play Online", "maroon", "globe", Vector2(526, 112) if UIKit.wide else Vector2(520, 136), 46 if UIKit.wide else 50, true)
 	online.pressed.connect(show_page.bind("play"))
@@ -534,6 +541,12 @@ func _update_reward_tiles() -> void:
 	_daily_tile["sub"].text = ("Day %d · Ready!" % (ds["day"] + 1)) if ds["ready"] else "Come back tomorrow"
 	_daily_tile["sub"].add_theme_color_override("font_color", UIKit.GOOD if ds["ready"] else UIKit.MUTED)
 	_daily_tile["dot"].visible = ds["ready"]
+	var tasks: Array = Profile.tasks(t)
+	var ready_n := tasks.filter(func(k: Dictionary) -> bool: return k["ready"]).size()
+	var open_n := tasks.filter(func(k: Dictionary) -> bool: return not k["claimed"]).size()
+	_tasks_tile["sub"].text = "Collect!" if ready_n > 0 else "%d to do" % open_n if open_n > 0 else "All done"
+	_tasks_tile["sub"].add_theme_color_override("font_color", UIKit.GOOD if open_n > 0 else UIKit.MUTED)
+	_tasks_tile["dot"].visible = ready_n > 0
 	var lr: bool = Profile.lucky_ready(t)
 	_lucky_tile["sub"].text = "1 free throw!" if lr else "Tomorrow"
 	_lucky_tile["sub"].add_theme_color_override("font_color", UIKit.GOOD if lr else UIKit.MUTED)
@@ -680,7 +693,7 @@ func open_rules() -> void:
 			"Land on another player's pawn to send it back to its start. X squares are safe.",
 			"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, pass the other three X squares, then go to the centre.",
 			"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
-			"The first to bring all %d pawns home wins. In an arena the winner takes the prize pot." % GameRules.PAWNS_PER_PLAYER]:
+			"The first to bring all %d pawns home wins. In an arena the winner takes the prize pot. If no player joins, you train against the computer for free." % GameRules.PAWNS_PER_PLAYER]:
 		var l := UIKit.label(t, 24, UIKit.CREAM, 3)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.add_theme_stylebox_override("normal", UIKit.row_box(false, Vector4(28, 14, 28, 18)))
@@ -965,6 +978,38 @@ func open_daily() -> void:
 		if got > 0:
 			coin_burst(_daily_tile["button"], got))
 	v.add_child(claim)
+
+
+func open_tasks() -> void:
+	var v := open_dialog("Daily Tasks", 684)
+	_note(v, "Games in every mode count. New tasks every day at midnight.")
+	for task: Dictionary in Profile.tasks(Profile.now()):
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UIKit.row_box(task["ready"], Vector4(24, 12, 20, 14)))
+		v.add_child(p)
+		var r := _row(p, 16)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.alignment = BoxContainer.ALIGNMENT_CENTER
+		r.add_child(info)
+		info.add_child(UIKit.label(task["text"], 27, UIKit.CREAM, 5))
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		info.add_child(line)
+		var b := UIKit.bar("bar_xp", 190, 24)
+		b.max_value = task["goal"]
+		b.value = task["done"]
+		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		line.add_child(b)
+		line.add_child(UIKit.label("%d/%d" % [task["done"], task["goal"]], 22, UIKit.CREAM, 4))
+		var claim := UIKit.pill_button("Done" if task["claimed"] else "+%d" % task["coins"], "green", "" if task["claimed"] else "coin", Vector2(200, 84), 30)
+		claim.disabled = not task["ready"]
+		claim.pressed.connect(func() -> void:
+			close_dialog()
+			var got: int = (await act("task", task["id"])).get("got", 0)
+			if got > 0:
+				coin_burst(_tasks_tile["button"], got))
+		r.add_child(claim)
 
 
 ## Runs a coin action (see Profile.act): on the server once this player has an account there, else on the
@@ -1321,12 +1366,12 @@ func _refresh_leaders() -> void:
 	elif not _leaders.has("top"):
 		_note(list, "Loading the world ranking...")
 	elif _leaders["top"].is_empty():
-		_note(list, "Nobody has won an arena game yet. Be the first!")
+		_note(list, "Nobody has beaten a real player yet. Be the first!")
 	else:
 		for r: Dictionary in _leaders["top"]:
 			list.add_child(_rank_row(r))
 	if _leaders.has("top") and rank == 0:
-		_note(list, "Win a game in Play Online to get on the list.")
+		_note(list, "Beat a real player in Play Online to get on the list.")
 	_let_scroll(_leaders_body)
 
 

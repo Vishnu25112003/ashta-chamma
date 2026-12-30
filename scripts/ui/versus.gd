@@ -10,7 +10,7 @@ var _left := 0.0
 var _skippable := false
 
 
-## players: [{name, level, avatar, color}]. fee 0 = a game without coins; `note` then says what it is for.
+## players: [{name, level, avatar, color, bot}]. fee 0 = a game without coins; `note` then says what it is for.
 func _init(title: String, players: Array, fee: int, prizes: Array, note: String, seconds: float, skippable: bool) -> void:
 	_left = seconds
 	_skippable = skippable
@@ -28,6 +28,8 @@ func _init(title: String, players: Array, fee: int, prizes: Array, note: String,
 	var cards: Array[Control] = []
 	for p: Dictionary in players:
 		var foot: Control = UIKit.coin_tag("Entry %s" % UIKit.format_coins(fee)) if fee > 0 else null
+		if p.get("bot", false):
+			foot = UIKit.tag("COMPUTER", Color("#c79be8"))
 		cards.append(UIKit.player_card(Vector2(204, 262) if UIKit.wide else Vector2(284, 340), p["color"], p["avatar"], p["level"], p["name"], foot))
 	var vs := UIKit.icon("res://art/ui/vs.png", 190 if UIKit.wide else 150)
 	if UIKit.wide:  # half the players, VS, the other half

@@ -683,8 +683,10 @@ func _start_room(room: Dictionary) -> void:
 	var state := GameState.new(seats)
 	room["state"] = state
 	var snap := state.to_dict()
+	# An arena game against a computer is training: no fee, no prize, no win for the leaderboard.
+	room["staked"] = room["public"] and not members.any(func(m: Dictionary) -> bool: return m["bot"])
 	for m: Dictionary in members:
-		if room["public"] and not m["bot"]:
+		if room["staked"]:
 			accounts.charge(m["account"], room["arena"])
 			_send_account(m)
 		if not m["bot"]:
@@ -817,12 +819,12 @@ func _broadcast(room: Dictionary, res: Dictionary) -> void:
 	for m: Dictionary in room["members"]:
 		if not m["bot"]:
 			_to(m["peer"], "cl_result", [res, snap])
-	if room["public"] and snap["phase"] == GameState.Phase.GAME_OVER:
+	if room["staked"] and snap["phase"] == GameState.Phase.GAME_OVER:
 		for m: Dictionary in room["members"]:
 			if not m["bot"]:
 				accounts.finish(m["account"], room["arena"], snap["rank"][m["seat"]])
 				_send_account(m)
-		room["public"] = false  # paid once; the players may now start another game
+		room["staked"] = false  # paid once
 	_schedule(room, anim_seconds(res))
 
 

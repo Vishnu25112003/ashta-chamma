@@ -54,7 +54,7 @@ var timer_bar: ProgressBar
 var banner: Label
 var menu_panel: Control
 var home: HomeUI
-var game_mode := "practice"   # practice (vs Computer / Pass & Play), friends, arena
+var game_mode := "practice"   # practice (vs Computer / Pass & Play), friends, arena, training (arena against a computer)
 var game_arena := 0
 var over_panel: Control
 var over_list: Label
@@ -89,6 +89,7 @@ var lobby_slots: VBoxContainer
 var lobby_spin := 0.0
 var lobby_deadline := -1.0
 var bot_seats: Array[int] = []  # local games: seats played by the computer
+var online_bots: Array[int] = []  # computer players in an online game, as it started
 var seat_avatar := {}  # seat -> character / avatar index
 var seat_level := {}   # seat -> level shown on the player card (online)
 var seat_captures := {}  # seat -> pawns captured this game
@@ -472,12 +473,17 @@ func _on_online_start(snapshot: Dictionary, names: Array, seat: int, infos: Arra
 	lobby_panel.visible = false
 	var snap_state := GameState.from_dict(snapshot)
 	var known := {}
+	online_bots.clear()
 	seat_level.clear()
 	for s2 in infos.size():
 		if infos[s2] is Dictionary and not infos[s2].is_empty():
 			seat_level[s2] = int(infos[s2].get("level", 1))
+			if infos[s2].get("bot", false):
+				online_bots.append(s2)
 			if s2 != seat:
 				known[s2] = int(infos[s2].get("avatar", 0))
+	if game_mode in ["arena", "training"]:
+		game_mode = "arena" if online_bots.is_empty() else "training"
 	_assign_avatars(snap_state.seats, seat, known)
 	_begin(snap_state)
 
@@ -486,17 +492,22 @@ func _mode_title() -> String:
 	match game_mode:
 		"arena": return Profile.ARENAS[game_arena]["name"]
 		"friends": return "Play with Friends"
+		"training": return "Training"
 	return "vs Computer" if not bot_seats.is_empty() else "Pass & Play"
 
 
 func _versus_screen() -> VersusUI:
 	var players := []
 	for s: int in state.seats:
-		players.append({"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar[s], "color": SEAT_COLORS[s]})
+		players.append({"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar[s], "color": SEAT_COLORS[s],
+			"bot": (online_bots if online else bot_seats).has(s)})
 	var arena_on := game_mode == "arena"
+	var note: String = {"friends": "Friendly game: no entry fee, full XP",
+		"training": "Nobody else is here now: train against the computer. No fee, no prize, not on the leaderboard."
+		}.get(game_mode, "Practice game: no entry fee, half XP")
 	return VersusUI.new(_mode_title(), players, Profile.ARENAS[game_arena]["fee"] if arena_on else 0,
 		[Profile.prize(game_arena, 1)],
-		"Friendly game: no entry fee, full XP" if game_mode == "friends" else "Practice game: no entry fee, half XP",
+		note,
 		versus_seconds, not online)
 
 
@@ -534,6 +545,8 @@ func _begin(new_state: GameState) -> void:
 	_rebuild_cards()
 	apply_cosmetics()
 	await _show_banner("%s starts" % seat_names[state.current], SEAT_COLORS[state.current])
+	if state != new_state:
+		return  # left during the banner
 	busy = false
 	if queue.is_empty():
 		_after_action()
@@ -1267,7 +1280,7 @@ func _on_net_connected() -> void:
 					Net.leave()
 					_on_net_lost("Could not open your account")
 				return
-			Net.quick_match(player_name, game_arena if game_mode == "arena" else 0)
+			Net.quick_match(player_name, game_arena)
 		_:
 			if pending_op.begins_with("lan:"):
 				Net.join_room(pending_op.trim_prefix("lan:"), player_name)
@@ -1368,7 +1381,7 @@ func _on_lobby(info: Dictionary) -> void:
 		title.text = Profile.ARENAS[ar]["name"]
 		lobby_title.text = "FINDING PLAYERS"
 		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.prize(ar, 1))])
-		notes.append("A computer player takes the empty seat when the timer ends.")
+		notes.append("If nobody joins, you train against the computer for free.")
 	elif info["lan"]:
 		title.text = "Same Wi-Fi"
 		lobby_title.text = "WI-FI CODE"
@@ -1506,7 +1519,7 @@ func _play_again() -> void:
 	var mode := game_mode
 	var arena := game_arena
 	_leave_online()
-	if mode == "arena":
+	if mode in ["arena", "training"]:
 		home._set_arena(arena)
 		home._on_play()
 	elif mode == "practice":
@@ -1619,7 +1632,7 @@ func _earnings_row(e: Dictionary) -> Control:
 	tw2.tween_interval(0.3)
 	tw2.tween_property(xb, "value", target, 1.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	h.add_child(UIKit.label("+%d XP" % e["xp"], 26, UIKit.GOOD, 5))
-	if game_mode == "practice":
+	if game_mode in ["practice", "training"]:
 		h.add_child(UIKit.label("(practice: half XP)", 19, UIKit.MUTED, 4))
 	return p
 
@@ -1891,7 +1904,7 @@ func apply_cosmetics() -> void:
 	for c in cowries:
 		ItemLooks.dress_cowrie(c, Profile.equipped("cowrie"))
 	ItemLooks.dress_cloth(board_node, Profile.equipped("cloth"))
-	var arena_on := state != null and game_mode == "arena"
+	var arena_on := state != null and game_mode in ["arena", "training"]
 	for p in [pad_node, foe_pad]:
 		_tint(p, "Felt", Color(Profile.ARENAS[game_arena]["felt"] if arena_on else "#8e1f1a").darkened(0.4))
 
