@@ -31,6 +31,11 @@ const BOT_THINK := 0.8
 const INTRO_SECONDS := 5.5         # versus screen and "X starts" before the first turn (see main.gd)
 const TIMER_GRACE := 1.5          # network + UI slack before the server's turn timer runs out
 const QUICK_MATCH_WAIT := 30.0    # then empty seats are filled with computer players
+const ALIVE_SECONDS := 1.0         # how often a playing phone and the server say "still here"
+const QUIET_SECONDS := 3.0         # nothing heard for this long: the player's turn timer waits
+const LOST_SECONDS := 8.0          # a phone that hears nothing for this long connects again
+const AWAY_SECONDS := 60.0         # how long a seat (and, in total, the turn timer) waits for its player
+const CATCH_UP := 5.0              # a returning phone first plays what it missed
 const LAN_TAG := "ASHTA1"
 const ARENA_COUNT := 5            # quick-match arenas (see Profile.ARENAS)
 const CHAT_PHRASES := 8           # quick-chat lines (text lives in the client)
@@ -56,6 +61,10 @@ var accounts: Accounts   # internet server only
 var quiet := false       # client: connected only for an account request, not for a game
 
 var _url := ""
+var rejoining := false   # client: the connection dropped in a match and is being restored
+var _seat := {}          # client: {code, key} of the seat in a running match
+var _alive_wait := 0.0
+var _silence := 0.0      # client: seconds since the server was last heard
 var _asking := false
 var _ask_id := 0
 
@@ -176,7 +185,10 @@ func host_lan(player_name: String) -> bool:
 
 
 func leave() -> void:
+	_seat = {}
 	if hosting:
+		for pid in multiplayer.get_peers():
+			cl_rejoined.rpc_id(pid, {})  # the game is gone: do not try to come back
 		_broadcaster = null
 		rooms.clear()
 		peer_room.clear()
@@ -184,8 +196,17 @@ func leave() -> void:
 		is_server = false
 	elif is_connected_to_server():
 		srv_leave.rpc_id(1)
+	if multiplayer.multiplayer_peer is WebSocketMultiplayerPeer:
+		_linger(multiplayer.multiplayer_peer)
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	is_online = false
+
+
+## Keeps a connection we left open for a moment: the other side ignores a goodbye that arrives with the close.
+func _linger(peer: WebSocketMultiplayerPeer) -> void:
+	peer.poll()
+	await get_tree().create_timer(0.3).timeout
+	peer.close()
 
 
 func create_room(player_name: String) -> void:
@@ -253,16 +274,62 @@ func _send(method: String, args: Array = []) -> void:
 
 
 func _drop(reason: String) -> void:
-	if not is_online or hosting:
+	if not is_online or hosting or rejoining:
 		return
 	print("connection lost: ", reason)
+	if not _seat.is_empty():
+		_rejoin()
+		return
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	is_online = false
 	if not quiet:
 		connection_lost.emit(reason)
 
 
+## Connects again and takes the same seat back; gives up after AWAY_SECONDS.
+func _rejoin() -> void:
+	rejoining = true
+	var give_up := _now() + AWAY_SECONDS
+	var seat := _seat
+	var back := false
+	while is_same(_seat, seat) and _now() < give_up and not back:
+		multiplayer.multiplayer_peer.close()
+		var peer := WebSocketMultiplayerPeer.new()
+		peer.handshake_timeout = LOST_SECONDS
+		if peer.create_client(_url) == OK:
+			multiplayer.multiplayer_peer = peer
+			var tries_until := _now() + LOST_SECONDS
+			while is_same(_seat, seat) and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTING and _now() < tries_until:
+				await get_tree().process_frame
+			if is_same(_seat, seat) and is_connected_to_server():
+				_silence = 0.0
+				seat["reply"] = null
+				srv_rejoin.rpc_id(1, seat["code"], seat["key"])
+				while is_same(_seat, seat) and seat["reply"] == null and is_connected_to_server() and _now() < tries_until:
+					await get_tree().process_frame
+				back = seat["reply"] != null
+		if is_same(_seat, seat) and not back:
+			await get_tree().create_timer(1.0).timeout
+	rejoining = false
+	if not is_same(_seat, seat):
+		return  # the player left meanwhile
+	if back and not seat["reply"].is_empty():
+		print("back in the match")
+		cl_result({"ok": true, "kind": "sync", "events": []}, seat["reply"])
+		return
+	leave()
+	connection_lost.emit("You were away too long. The match went on without you.")
+
+
 func _process(delta: float) -> void:
+	if not _seat.is_empty() and not hosting and not rejoining:
+		_silence += minf(delta, 0.5)  # a phone waking up from the background must not count the gap
+		_alive_wait -= delta
+		if _alive_wait <= 0.0:
+			_alive_wait = ALIVE_SECONDS
+			_send("alive")
+		if _silence > LOST_SECONDS:
+			_drop("The game server is not answering")
 	if _listener:
 		_poll_lan()
 	if _broadcaster:
@@ -271,7 +338,7 @@ func _process(delta: float) -> void:
 			_broadcast_wait = 1.0
 			_announce()
 	if is_server:
-		_tick_rooms()
+		_tick_rooms(delta)
 
 
 func _announce() -> void:
@@ -309,7 +376,9 @@ func cl_lobby(info: Dictionary) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func cl_game_started(snapshot: Dictionary, names: Array, my_seat: int, infos: Array) -> void:
+func cl_game_started(snapshot: Dictionary, names: Array, my_seat: int, infos: Array, code: String, key: String) -> void:
+	_seat = {"code": code, "key": key}
+	_silence = 0.0
 	game_started.emit(snapshot, names, my_seat, infos)
 
 
@@ -319,7 +388,23 @@ func cl_chat(seat: int, phrase: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
+func cl_alive() -> void:
+	_silence = 0.0
+
+
+## Answer to srv_rejoin: the game as it is now; {} = the seat is gone (also sent when a Wi-Fi host leaves).
+@rpc("authority", "call_remote", "reliable")
+func cl_rejoined(snapshot: Dictionary) -> void:
+	if rejoining:
+		_seat["reply"] = snapshot
+	else:
+		_seat = {}
+
+
+@rpc("authority", "call_remote", "reliable")
 func cl_result(result: Dictionary, snapshot: Dictionary) -> void:
+	if snapshot["phase"] == GameState.Phase.GAME_OVER:
+		_seat = {}  # nothing left to come back to
 	game_result.emit(result, snapshot)
 
 
@@ -397,6 +482,18 @@ func srv_add_bot() -> void:
 func srv_leave() -> void:
 	if is_server:
 		_leave(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_alive() -> void:
+	if is_server:
+		_h_alive(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func srv_rejoin(code: String, key: String) -> void:
+	if is_server:
+		_h_rejoin(multiplayer.get_remote_sender_id(), code, key)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -494,6 +591,10 @@ func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
 		_to(pid, "cl_message", ["Your account can't be reached right now. Please try again."])
 		return
 	_leave(pid)
+	for room: Dictionary in rooms.values():  # they closed the game in a match and start a new one
+		for m: Dictionary in room["members"]:
+			if m["peer"] == 0 and is_same(m.get("account"), p):
+				_vacate(room, m)
 	if _in_arena(p):
 		_to(pid, "cl_message", ["You are already playing on another phone"])
 		return
@@ -501,10 +602,10 @@ func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
 		_to(pid, "cl_message", ["You can't enter this arena yet"])
 		return
 	for room: Dictionary in rooms.values():
-		if room["public"] and room["state"] == null and room["members"].size() < 4 and room["arena"] == arena:
+		if room["public"] and room["state"] == null and room["members"].size() < Profile.ARENA_SEATS and room["arena"] == arena:
 			_add_member(room, pid, player_name)
 			print("peer %d joined quick match %s" % [pid, room["code"]])
-			if room["members"].size() >= 4:
+			if room["members"].size() >= Profile.ARENA_SEATS:
 				_start_room(room)
 			else:
 				_send_lobby(room)
@@ -515,16 +616,15 @@ func _h_quick_match(pid: int, player_name: String, arena := 0) -> void:
 ## Does this account have a seat in an arena room (waiting or playing)?
 func _in_arena(p: Dictionary) -> bool:
 	for room: Dictionary in rooms.values():
-		if room["public"]:
-			for m: Dictionary in room["members"]:
-				if not m["bot"] and is_same(accounts.of_peer.get(m["peer"]), p):
-					return true
+		for m: Dictionary in room["members"]:
+			if not m["bot"] and is_same(m.get("account"), p):
+				return true
 	return false
 
 
 ## Tells an arena player their new balance.
-func _send_account(pid: int) -> void:
-	_to(pid, "cl_account", [0, {"account": accounts.account_of(accounts.of_peer[pid])}])
+func _send_account(m: Dictionary) -> void:
+	_to(m["peer"], "cl_account", [0, {"account": accounts.account_of(m["account"])}])
 
 
 func _h_add_bot(pid: int) -> void:
@@ -585,10 +685,13 @@ func _start_room(room: Dictionary) -> void:
 	var snap := state.to_dict()
 	for m: Dictionary in members:
 		if room["public"] and not m["bot"]:
-			accounts.charge(accounts.of_peer[m["peer"]], room["arena"])
-			_send_account(m["peer"])
+			accounts.charge(m["account"], room["arena"])
+			_send_account(m)
 		if not m["bot"]:
-			_to(m["peer"], "cl_game_started", [snap, names, m["seat"], infos])
+			m["key"] = Crypto.new().generate_random_bytes(16).hex_encode()
+			m["heard"] = _now()
+			m["waited"] = 0.0
+			_to(m["peer"], "cl_game_started", [snap, names, m["seat"], infos, room["code"], m["key"]])
 	print("room %s started with %d players" % [room["code"], members.size()])
 	_schedule(room, INTRO_SECONDS)
 
@@ -613,19 +716,23 @@ func _h_move(pid: int, pawn: int, roll_index: int) -> void:
 	_broadcast(room, res)
 
 
-func _tick_rooms() -> void:
+func _tick_rooms(delta: float) -> void:
 	var now := _now()
 	for room: Dictionary in rooms.values():
 		var state: GameState = room["state"]
 		if state == null:
 			if room["public"] and now >= room["auto_start"]:
-				while room["members"].size() < 4:
+				while room["members"].size() < Profile.ARENA_SEATS:
 					_add_bot_to(room)
 				_start_room(room)
 			continue
-		if state.phase == GameState.Phase.GAME_OVER or now < room["deadline"]:
+		_drop_missing(room)
+		if state.phase == GameState.Phase.GAME_OVER:
 			continue
 		var m := _member_by_seat(room, state.current)
+		_wait_for_quiet(room, m, delta)
+		if now < room["deadline"]:
+			continue
 		if m["bot"]:
 			if state.phase == GameState.Phase.THROW:
 				_broadcast(room, state.throw_cowries())
@@ -637,6 +744,73 @@ func _tick_rooms() -> void:
 			_broadcast(room, state.timeout())
 
 
+## A player who has not been heard for AWAY_SECONDS loses the seat to a computer.
+func _drop_missing(room: Dictionary) -> void:
+	var over: bool = room["state"].phase == GameState.Phase.GAME_OVER  # phones on the results page say nothing
+	for m: Dictionary in room["members"]:
+		if m["bot"] or _is_host(m) or (over and m["peer"] != 0) or _now() - m["heard"] < AWAY_SECONDS:
+			continue
+		var pid: int = m["peer"]
+		_vacate(room, m)
+		if pid != 0:
+			multiplayer.multiplayer_peer.disconnect_peer(pid)
+
+
+func _is_host(m: Dictionary) -> bool:
+	return hosting and m["peer"] == 1
+
+
+## A dropped or stalled connection must not cost lives: the turn timer waits, AWAY_SECONDS per match.
+func _wait_for_quiet(room: Dictionary, m: Dictionary, delta: float) -> void:
+	var is_quiet: bool = not m["bot"] and not _is_host(m) and _now() - m["heard"] > QUIET_SECONDS and m["waited"] < AWAY_SECONDS
+	if is_quiet:
+		m["waited"] += delta
+		room["deadline"] = maxf(room["deadline"], _now() + CATCH_UP + GameRules.TURN_SECONDS + TIMER_GRACE)
+	if is_quiet != room.get("waiting", false):
+		room["waiting"] = is_quiet
+		if is_quiet:
+			_tell_others(room, m, "Waiting for %s to reconnect..." % m["name"])
+		else:
+			_tell_others(room, {}, "The game goes on")  # everyone: it also restarts the timer they see
+
+
+func _tell_others(room: Dictionary, m: Dictionary, text: String) -> void:
+	for x: Dictionary in room["members"]:
+		if not x["bot"] and not is_same(x, m):
+			_to(x["peer"], "cl_message", [text])
+
+
+func _h_alive(pid: int) -> void:
+	for m: Dictionary in _room_of(pid).get("members", []):
+		if m["peer"] == pid:
+			m["heard"] = _now()
+	_to(pid, "cl_alive", [])
+
+
+## A player whose connection dropped takes their seat back with the key from cl_game_started.
+func _h_rejoin(pid: int, code: String, key: String) -> void:
+	var room: Dictionary = rooms.get(code, {})
+	if not room.is_empty() and room["state"] != null and key != "":
+		for m: Dictionary in room["members"]:
+			if m["bot"] or m["key"] != key:
+				continue
+			var old: int = m["peer"]
+			_leave(pid)
+			peer_room.erase(old)
+			m["peer"] = pid
+			m["heard"] = _now()
+			peer_room[pid] = code
+			if m.has("account"):
+				accounts.of_peer[pid] = m["account"]
+				_send_account(m)
+			print("room %s: seat %d is back" % [code, m["seat"]])
+			_to(pid, "cl_rejoined", [(room["state"] as GameState).to_dict()])
+			if multiplayer.get_peers().has(old):
+				multiplayer.multiplayer_peer.disconnect_peer.call_deferred(old)  # their stalled first connection
+			return
+	_to(pid, "cl_rejoined", [{}])
+
+
 ## Sends a result + fresh snapshot to every human in the room, then restarts the turn timer.
 func _broadcast(room: Dictionary, res: Dictionary) -> void:
 	var snap := (room["state"] as GameState).to_dict()
@@ -646,8 +820,8 @@ func _broadcast(room: Dictionary, res: Dictionary) -> void:
 	if room["public"] and snap["phase"] == GameState.Phase.GAME_OVER:
 		for m: Dictionary in room["members"]:
 			if not m["bot"]:
-				accounts.finish(accounts.of_peer[m["peer"]], room["arena"], snap["rank"][m["seat"]])
-				_send_account(m["peer"])
+				accounts.finish(m["account"], room["arena"], snap["rank"][m["seat"]])
+				_send_account(m)
 		room["public"] = false  # paid once; the players may now start another game
 	_schedule(room, anim_seconds(res))
 
@@ -688,41 +862,48 @@ func _on_peer_left(pid: int) -> void:
 	print("peer_disconnected ", pid)
 	peer_info.erase(pid)
 	chat_at.erase(pid)
-	_leave(pid)
+	var room := _room_of(pid)
+	if room.is_empty() or room["state"] == null:
+		_leave(pid)
+	else:  # in a match the seat waits for them (see _drop_missing)
+		peer_room.erase(pid)
+		for m: Dictionary in room["members"]:
+			if m["peer"] == pid:
+				m["peer"] = 0
 	if accounts:
 		accounts.forget(pid)
 
 
 func _leave(pid: int) -> void:
-	if not peer_room.has(pid):
-		return
-	var code: String = peer_room[pid]
-	peer_room.erase(pid)
-	var room: Dictionary = rooms.get(code, {})
-	if room.is_empty():
-		return
+	var room := _room_of(pid)
+	for m: Dictionary in room.get("members", []):
+		if m["peer"] == pid and not m["bot"]:
+			_vacate(room, m)
+			return
+
+
+## Frees a player's seat: in the lobby it is empty again, in a game a computer takes over.
+func _vacate(room: Dictionary, m: Dictionary) -> void:
 	var members: Array = room["members"]
-	var m := {}
-	for x: Dictionary in members:
-		if x["peer"] == pid and not x["bot"]:
-			m = x
-	if m.is_empty():
-		return
+	var pid: int = m["peer"]
+	peer_room.erase(pid)
 	if room["state"] == null:
 		members.erase(m)
 	else:
 		# Mid-game: a computer takes over the seat so the game can go on.
 		m["bot"] = true
 		m["peer"] = 0
-		for x: Dictionary in members:
-			if not x["bot"]:
-				_to(x["peer"], "cl_message", ["%s left. A computer plays for them." % m["name"]])
+		if room["state"].phase != GameState.Phase.GAME_OVER:
+			_tell_others(room, m, "%s left. A computer plays for them." % m["name"])
 		if (room["state"] as GameState).current == m["seat"]:
 			room["deadline"] = minf(room["deadline"], _now() + BOT_THINK)
+	if m.has("account"):
+		accounts.release(m["account"])
+		m.erase("account")
 	var humans := members.filter(func(x: Dictionary) -> bool: return not x["bot"])
 	if humans.is_empty():
-		rooms.erase(code)
-		print("room %s closed" % code)
+		rooms.erase(room["code"])
+		print("room %s closed" % room["code"])
 		return
 	if room["host"] == pid:
 		room["host"] = humans[0]["peer"]
@@ -735,7 +916,11 @@ func _add_member(room: Dictionary, pid: int, player_name: String) -> void:
 	if n.is_empty():
 		n = "Player"
 	var info: Dictionary = peer_info.get(pid, {"level": 1, "avatar": 0})
-	room["members"].append({"peer": pid, "name": n, "bot": false, "seat": -1, "level": info["level"], "avatar": info["avatar"]})
+	var m := {"peer": pid, "name": n, "bot": false, "seat": -1, "level": info["level"], "avatar": info["avatar"]}
+	if room["public"]:
+		m["account"] = accounts.of_peer[pid]
+		accounts.hold(m["account"])
+	room["members"].append(m)
 	peer_room[pid] = room["code"]
 
 

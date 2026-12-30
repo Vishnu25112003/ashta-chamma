@@ -587,8 +587,7 @@ func _arena_card(i: int) -> Control:
 	prizes.add_theme_constant_override("separation", 0)
 	prizes.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(prizes)
-	for e in [["medal_gold", UIKit.format_coins(Profile.prize(i, 1))], ["medal_silver", UIKit.format_coins(Profile.prize(i, 2))],
-			["medal_bronze", UIKit.format_coins(Profile.prize(i, 3))], ["xp", "+%d" % Profile.XP_BY_RANK[1]]]:
+	for e in [["medal_gold", UIKit.format_coins(Profile.prize(i, 1))], ["xp", "+%d" % Profile.XP_BY_RANK[1]]]:
 		var col := VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		col.add_theme_constant_override("separation", int(-3 * k))
@@ -604,7 +603,7 @@ func _arena_card(i: int) -> Control:
 	fee.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fee.add_child(UIKit.label("Entry %s" % UIKit.format_coins(a["fee"]), int(18 * k), UIKit.CREAM, 5))
 	fee.add_child(UIKit.icon("coin", 25 * k))
-	var rules := _card_strip("%d pawns · %d lives" % [GameRules.PAWNS_PER_PLAYER, GameRules.START_LIVES], int(15 * k), Color(0, 0, 0, 0.35))
+	var rules := _card_strip("%d players · %d lives" % [Profile.ARENA_SEATS, GameRules.START_LIVES], int(15 * k), Color(0, 0, 0, 0.35))
 	v.add_child(rules)
 	var info := UIKit.round_button("", 28 * k, "wood", "i")
 	info.add_theme_font_size_override("font_size", int(16 * k))
@@ -681,7 +680,7 @@ func open_rules() -> void:
 			"Land on another player's pawn to send it back to its start. X squares are safe.",
 			"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, pass the other three X squares, then go to the centre.",
 			"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
-			"The first to bring all %d pawns home wins. The top three share the prize pot." % GameRules.PAWNS_PER_PLAYER]:
+			"The first to bring all %d pawns home wins. In an arena the winner takes the prize pot." % GameRules.PAWNS_PER_PLAYER]:
 		var l := UIKit.label(t, 24, UIKit.CREAM, 3)
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.add_theme_stylebox_override("normal", UIKit.row_box(false, Vector4(28, 14, 28, 18)))

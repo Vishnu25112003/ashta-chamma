@@ -101,7 +101,7 @@ func _prize_panel(fee: int, players: int, prizes: Array) -> Control:
 	g.add_theme_constant_override("v_separation", 0)
 	h.add_child(g)
 	for i in prizes.size():
-		g.add_child(UIKit.icon(["medal_gold", "medal_silver", "medal_bronze"][i], 34))
+		g.add_child(UIKit.icon("medal_gold", 34))
 		g.add_child(UIKit.label(UIKit.format_coins(prizes[i]), 25, UIKit.GOLD, 5))
 	return p
 

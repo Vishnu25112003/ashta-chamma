@@ -71,6 +71,16 @@ func charge(p: Dictionary, arena: int) -> void:
 	_save(p)
 
 
+## An arena seat keeps the player loaded, so they are paid even if their connection is gone.
+func hold(p: Dictionary) -> void:
+	p["seats"] = p.get("seats", 0) + 1
+
+
+func release(p: Dictionary) -> void:
+	p["seats"] -= 1
+	_close_if_idle(p)
+
+
 ## End of an arena game: prize, and a win for the leaderboard.
 func finish(p: Dictionary, arena: int, rank: int) -> void:
 	p["profile"].add_coins(p["profile"].prize(arena, rank))
@@ -89,7 +99,7 @@ func forget(pid: int) -> void:
 
 
 func _close_if_idle(p: Dictionary) -> void:
-	if p["dirty"] or p["saving"] or of_peer.values().any(func(o: Dictionary) -> bool: return is_same(o, p)):
+	if p["dirty"] or p["saving"] or p.get("seats", 0) > 0 or of_peer.values().any(func(o: Dictionary) -> bool: return is_same(o, p)):
 		return
 	if players.erase(p["hash"]):
 		p["profile"].free()

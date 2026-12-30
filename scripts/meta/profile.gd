@@ -11,7 +11,7 @@ const SAVE_PATH := "user://profile.cfg"
 const START_COINS := 500
 const AVATARS := 12
 
-## Online quick-match arenas. Pot = 4 entry fees, paid out 60 / 30 / 10 % to 1st / 2nd / 3rd.
+## Online quick-match arenas for ARENA_SEATS players. The winner takes the pot (all entry fees).
 const ARENAS: Array[Dictionary] = [
 	{"name": "Village Courtyard", "level": 1, "fee": 50, "felt": "#8e1f1a", "room": "#b98a5e"},
 	{"name": "Town Chaupal", "level": 3, "fee": 200, "felt": "#1f5a8e", "room": "#a8b0a0"},
@@ -19,7 +19,7 @@ const ARENAS: Array[Dictionary] = [
 	{"name": "Haveli Hall", "level": 10, "fee": 5000, "felt": "#1d6b4a", "room": "#c78f7a"},
 	{"name": "Royal Durbar", "level": 15, "fee": 25000, "felt": "#5b1f7a", "room": "#e0c27a"},
 ]
-const PRIZE_SPLIT: Array[float] = [0.6, 0.3, 0.1]
+const ARENA_SEATS := 2   # two players: about 12 minutes; four took 40
 
 const XP_BY_RANK: Array[int] = [0, 60, 40, 25]   # index = rank; others get XP_OTHER
 const XP_OTHER := 10
@@ -274,9 +274,7 @@ static func unlocks_at(level: int) -> Array[String]:
 # ---------------------------------------------------------------- arenas and coins
 
 static func prize(arena: int, rank: int) -> int:
-	if rank < 1 or rank > PRIZE_SPLIT.size():
-		return 0
-	return roundi(ARENAS[arena]["fee"] * 4 * PRIZE_SPLIT[rank - 1])
+	return ARENAS[arena]["fee"] * ARENA_SEATS if rank == 1 else 0
 
 
 func arena_unlocked(arena: int) -> bool:

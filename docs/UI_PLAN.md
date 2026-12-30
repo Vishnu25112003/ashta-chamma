@@ -5,16 +5,16 @@ names and art are our own: brass, red felt, carved wood and cowries.
 
 Decisions (approved): progress saved on the device; free game coins only (no real money, no ads);
 vs Computer = practice (no fee, half XP); arena fees only in Online quick match;
-pot split 60 / 30 / 10 %; font Baloo 2 (SIL OFL).
+arenas have 2 players and the winner takes the pot (changed 2026-12-30; it was 4 players, 60 / 30 / 10 %); font Baloo 2 (SIL OFL).
 
 ## Economy numbers
-| Arena | Level | Fee | 1st / 2nd / 3rd |
+| Arena | Level | Fee | Winner |
 |---|---|---|---|
-| Village Courtyard | 1 | 50 | 120 / 60 / 20 |
-| Town Chaupal | 3 | 200 | 480 / 240 / 80 |
-| Temple Mandapam | 6 | 1,000 | 2,400 / 1,200 / 400 |
-| Haveli Hall | 10 | 5,000 | 12,000 / 6,000 / 2,000 |
-| Royal Durbar | 15 | 25,000 | 60,000 / 30,000 / 10,000 |
+| Village Courtyard | 1 | 50 | 100 |
+| Town Chaupal | 3 | 200 | 400 |
+| Temple Mandapam | 6 | 1,000 | 2,000 |
+| Haveli Hall | 10 | 5,000 | 10,000 |
+| Royal Durbar | 15 | 25,000 | 50,000 |
 
 - Start: 500 coins, level 1. XP to next level = 100 + 50 x (level - 1).
 - XP per game: 1st 60, 2nd 40, 3rd 25, 4th / out 10, +5 per capture. vs Computer / Pass & Play: half.

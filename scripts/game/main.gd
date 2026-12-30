@@ -44,6 +44,7 @@ var player_cards := {}  # seat -> {panel, ring}
 var corners: Array[Control] = []  # bottom left, bottom right, top right, top left
 var pot_plaque: Control
 var versus: VersusUI
+const RECONNECTING := "Connection lost. Reconnecting..."
 var versus_seconds := 4.0  # tests set 0 to skip the versus screen
 var hint_label: Label
 var throw_button: TextureButton
@@ -494,7 +495,7 @@ func _versus_screen() -> VersusUI:
 		players.append({"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar[s], "color": SEAT_COLORS[s]})
 	var arena_on := game_mode == "arena"
 	return VersusUI.new(_mode_title(), players, Profile.ARENAS[game_arena]["fee"] if arena_on else 0,
-		[1, 2, 3].map(func(r: int) -> int: return Profile.prize(game_arena, r)),
+		[Profile.prize(game_arena, 1)],
 		"Friendly game: no entry fee, full XP" if game_mode == "friends" else "Practice game: no entry fee, half XP",
 		versus_seconds, not online)
 
@@ -571,6 +572,13 @@ func _process(delta: float) -> void:
 	if lobby_deadline >= 0.0 and lobby_panel.visible:
 		(lobby_code.get_node("Text") as Label).text = "%d s" % ceili(maxf(0.0, lobby_deadline - _now()))
 	if state == null or busy or state.phase == GameState.Phase.GAME_OVER:
+		return
+	if online and Net.rejoining:
+		if hint_label.text != RECONNECTING:
+			_clear_marks()
+			hint_label.text = RECONNECTING
+			_set_throw_enabled(false)
+		awaiting = true  # until the "sync" result
 		return
 	if not online and (bot_seats.has(state.current) or paused):
 		return  # the computer is thinking (see _after_action), or the game is paused
@@ -718,6 +726,10 @@ func _play_result(res: Dictionary) -> void:
 			await _play_throw(res)
 		"move":
 			await _play_move(res)
+		"sync":  # back after a lost connection: the board jumps to where the game is now
+			_layout_pawns(true)
+			if state.phase == GameState.Phase.GAME_OVER:
+				_show_game_over()
 		"timeout":
 			var ev: Array = res["events"]
 			var action: Dictionary = res["action"]
@@ -1355,8 +1367,8 @@ func _on_lobby(info: Dictionary) -> void:
 		var ar: int = clampi(int(info.get("arena", 0)), 0, Profile.ARENAS.size() - 1)
 		title.text = Profile.ARENAS[ar]["name"]
 		lobby_title.text = "FINDING PLAYERS"
-		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.ARENAS[ar]["fee"] * 4)])
-		notes.append("Computer players fill empty seats when the timer ends.")
+		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.prize(ar, 1))])
+		notes.append("A computer player takes the empty seat when the timer ends.")
 	elif info["lan"]:
 		title.text = "Same Wi-Fi"
 		lobby_title.text = "WI-FI CODE"
@@ -1372,7 +1384,7 @@ func _on_lobby(info: Dictionary) -> void:
 	var players: Array = info["players"]
 	lobby_names.assign(players.map(func(p: Dictionary) -> String: return p["name"]))
 	var cards: Array[Control] = []
-	for i in 4:
+	for i in Profile.ARENA_SEATS if info["public"] else 4:
 		cards.append(_lobby_slot(players[i] if i < players.size() else {}, i))
 	lobby_slots.add_child(UIKit.card_rows(cards, 4 if UIKit.wide else 2, 16))
 	add_bot_btn.visible = host
@@ -1661,7 +1673,7 @@ func _rebuild_cards() -> void:
 	for s: int in state.seats:
 		corners[_side(s)].add_child(_player_card(s))
 	var l: Label = pot_plaque.get_node("Text")
-	var pot: int = Profile.ARENAS[game_arena]["fee"] * 4 if game_mode == "arena" else 0
+	var pot: int = Profile.prize(game_arena, 1) if game_mode == "arena" else 0
 	l.text = UIKit.format_coins(pot) if pot > 0 else _mode_title()
 	l.add_theme_font_size_override("font_size", 38 if pot > 0 else 27)
 	l.offset_left = 44 if pot > 0 else 0

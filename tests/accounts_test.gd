@@ -29,7 +29,7 @@ func _process(_d: float) -> bool:
 			if room["public"] and room["state"] == null:
 				room["auto_start"] = 0.0
 			elif room["public"] and room["state"].phase != GameState.Phase.GAME_OVER:
-				room["state"].rank.assign([1, 2, 3, 4])
+				room["state"].rank.assign([1, 0, 2, 0])
 				room["state"].phase = GameState.Phase.GAME_OVER
 				net._broadcast.call_deferred(room, {"ok": true, "kind": "timeout", "seat": 0, "lives": 3, "action": {}, "events": []})
 	return false
@@ -63,10 +63,26 @@ func _client() -> void:
 		await process_frame
 	eq(prof.data["online_wins"], 1, "an arena win is counted")
 	eq(lists, [before - 50], "entry fee taken at the start")
-	eq(prof.data["coins"], before - 50 + 120, "prize paid by the server")
+	eq(prof.data["coins"], before - 50 + 100, "prize paid by the server")
+	net.leave()
+	await create_timer(1.0).timeout
+	before = prof.data["coins"]
+	net.game_started.connect(func(_s: Dictionary, _n: Array, _me: int, _i: Array) -> void:
+		net.multiplayer.multiplayer_peer.close(), CONNECT_ONE_SHOT)
+	main.start_arena(0)  # the connection drops, and the match ends meanwhile
+	t = Time.get_ticks_msec() + 15000
+	while not main.over_panel.visible and Time.get_ticks_msec() < t:
+		await process_frame
+	eq(main.over_panel.visible, true, "back after a lost connection: the results are shown")
+	eq([prof.data["online_wins"], prof.data["coins"]], [2, before - 50 + 100], "win and prize arrive although the phone was away")
+	net.leave()
+	await create_timer(1.0).timeout
+	main.start_arena(0)
+	await create_timer(3.0).timeout
+	eq(prof.data["online_wins"], 3, "and the next match can start")
 	net.leave()
 	var l: Dictionary = await net.account("leaders")
-	eq(l["top"].any(func(r: Dictionary) -> bool: return r["me"] and r["name"] == "Asha" and r["wins"] == 1), true, "on the leaderboard")
+	eq(l["top"].any(func(r: Dictionary) -> bool: return r["me"] and r["name"] == "Asha" and r["wins"] == 3), true, "on the leaderboard")
 	eq(l["rank"] >= 1, true, "has a rank")
 	var token: String = prof.data["token"]
 	var coins: int = prof.data["coins"]
@@ -74,7 +90,7 @@ func _client() -> void:
 	prof.data["token"] = token
 	await create_timer(1.0).timeout
 	await net.account("sync")
-	eq([prof.data["coins"], prof.data["online_wins"], prof.owns("pawn_glass")], [coins, 1, true], "coins, wins and items come back from the database")
+	eq([prof.data["coins"], prof.data["online_wins"], prof.owns("pawn_glass")], [coins, 3, true], "coins, wins and items come back from the database")
 
 
 func eq(a: Variant, b: Variant, what: String) -> void:
