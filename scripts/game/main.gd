@@ -126,6 +126,32 @@ func _ready() -> void:
 	_show_menu()
 	if Profile.save_enabled:  # not in tests: every sync of a new player makes an account
 		Net.account("sync")
+	get_tree().quit_on_go_back = false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and home != null:
+		_go_back()
+
+
+## Android's Back button: one step back. It never ends a match by itself; it opens the menu that can.
+func _go_back() -> void:
+	if home._busy or lucky_active or versus:
+		return
+	if over_panel.visible or lobby_panel.visible:
+		_leave_online()
+	elif pause_panel:
+		_close_pause()
+	elif state != null:
+		_open_pause()
+	elif home._state:
+		home.hide_state()
+	elif home._dialog:
+		home.close_dialog()
+	elif home._page != "home":
+		home.show_page("home")
+	else:
+		get_tree().quit()
 
 
 # ---------------------------------------------------------------- world
