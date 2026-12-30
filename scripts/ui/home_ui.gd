@@ -691,7 +691,7 @@ func open_rules() -> void:
 	var v := open_dialog("Rules", 684)
 	for t in ["Throw the %d cowries and move a pawn along the spiral to the centre square." % GameRules.COWRIES,
 			"Land on another player's pawn to send it back to its start. X squares are safe.",
-			"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, pass the other three X squares, then go to the centre.",
+			"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, go all the way round past the other three X squares, then round the inner squares to the centre.",
 			"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
 			"The first to bring all %d pawns home wins. In an arena the winner takes the prize pot. If no player joins, you train against the computer for free." % GameRules.PAWNS_PER_PLAYER]:
 		var l := UIKit.label(t, 24, UIKit.CREAM, 3)

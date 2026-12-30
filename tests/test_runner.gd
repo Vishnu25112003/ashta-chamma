@@ -278,19 +278,19 @@ func new_game(seats: Array[int] = [0, 1, 2, 3]) -> GameState:
 
 func test_path_shape() -> bool:
 	var p := BoardPath.path(0)
-	eq(p.size(), 48, "path length")
+	eq(p.size(), 49, "path length")
 	var uniq := {}
 	for c in p:
 		uniq[c] = true
-	eq(uniq.size(), 48, "path visits no cell twice")
+	eq(uniq.size(), 49, "path visits every cell once")
 	eq(p[0], Vector2i(3, 6), "start")
 	eq(p[23], Vector2i(2, 6), "last outer: the square just before the start")
 	eq(p[24], Vector2i(1, 5), "goes inside diagonally onto the X box")
 	eq([p[28], p[32], p[36]], [Vector2i(1, 1), Vector2i(5, 1), Vector2i(5, 5)], "then the other three X boxes")
-	eq(p[38], Vector2i(3, 5), "last middle")
-	eq(p[39], Vector2i(3, 4), "first inner")
-	eq(p[46], Vector2i(2, 4), "last inner")
-	eq(p[47], Vector2i(3, 3), "centre")
+	eq(p[39], Vector2i(2, 5), "last middle: the whole ring is walked")
+	eq([p[40], p[42], p[44], p[46]], [Vector2i(2, 4), Vector2i(2, 2), Vector2i(4, 2), Vector2i(4, 4)], "inner ring clockwise")
+	eq(p[47], Vector2i(3, 4), "last inner: just below the centre")
+	eq(p[48], Vector2i(3, 3), "centre")
 	eq(p.size() - 1, BoardPath.LAST, "LAST is the centre")
 	for s in 4:
 		eq(BoardPath.is_safe(BoardPath.cell(s, BoardPath.OUTER_LEN)), true, "seat %d enters on an X box" % s)
@@ -300,13 +300,11 @@ func test_path_shape() -> bool:
 		g.has_captured[s] = true
 		eq(g.can_move(s, 0, 1), true, "seat %d: one point crosses onto the X box" % s)
 	var adjacent := true
-	for i in range(1, p.size() - 1):
+	for i in range(1, p.size()):
 		var d: Vector2i = p[i] - p[i - 1]
 		if i != BoardPath.OUTER_LEN and absi(d.x) + absi(d.y) != 1:
 			adjacent = false
-	eq(adjacent, true, "every ring step is to a neighbouring cell")
-	var last: Vector2i = p[47] - p[46]
-	eq(absi(last.x) == 1 and absi(last.y) == 1, true, "final step into the centre is diagonal (along the centre X)")
+	eq(adjacent, true, "every other step is to a neighbouring cell, the last one too")
 	return true
 
 
