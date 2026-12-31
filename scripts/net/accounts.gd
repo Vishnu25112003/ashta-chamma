@@ -10,7 +10,11 @@ extends Node
 const TOP := 50               # rows on the leaderboard
 const TOP_SECONDS := 20.0     # how long a fetched leaderboard is reused
 const SAVE_TRIES := 6
-const COLUMNS := "id,token_hash,google_id,online_wins,data"
+const COLUMNS := "id,token_hash,google_id,online_wins,created_at,data"
+const CARD := "id,name,avatar,level,online_wins,last_seen,frame:data->frame,country:data->>country"  # what others see
+const INVITE_SECONDS := 300.0  # how long an invitation to a room is shown
+const REFER_DAYS := 7          # a player this new can still name the friend who invited them
+const REFER_MAX := 20          # friends one player is rewarded for
 
 var url := ""
 var key := ""
@@ -18,8 +22,8 @@ var players := {}   # token hash -> {id, hash, wins, profile, dirty, saving}
 var of_peer := {}   # peer id -> player
 var _loading := {}  # token hashes being fetched
 var _acting := {}   # peers with a request in progress
-var _top: Array = []
-var _top_at := -INF
+var _tops := {}     # leaderboard filter -> {rows, at}
+var _invites := {}  # player id -> {from (id), room, at}
 
 
 ## Handles one account request and returns the reply for the phone. `in_match`: does this player have a
@@ -48,6 +52,7 @@ func _handle(pid: int, token: String, op: String, arg: Variant, backup: Dictiona
 	var ours: bool = backup.get("account", "") in ["", p["id"]]
 	if ours:
 		prof.accept_backup(backup)
+	prof.roll(prof.now())
 	var reply := {}
 	if op == "google":
 		if p.get("seats", 0) > 0:
@@ -60,7 +65,11 @@ func _handle(pid: int, token: String, op: String, arg: Variant, backup: Dictiona
 				p = of_peer[pid]
 				ours = false
 	elif op == "leaders":
-		reply = await _leaders(p)
+		reply = await _leaders(p, arg if arg is String else "all")
+	elif op == "week_prize":
+		reply = await _week_prize(p)
+	elif op in ["friends", "friend_add", "friend_yes", "friend_no", "friend_remove", "friend_gift", "gifts_take", "refer", "invite"]:
+		reply = await _friends(p, op, arg)
 	elif op == "buy" and in_match.call(p):
 		reply = {"error": "Finish your game first"}
 	elif op != "sync":
@@ -175,9 +184,14 @@ func release(p: Dictionary) -> void:
 
 ## End of an arena game: prize, and a win for the leaderboard.
 func finish(p: Dictionary, arena: int, rank: int) -> void:
-	p["profile"].add_coins(p["profile"].prize(arena, rank))
+	var prof: Node = p["profile"]
+	prof.add_coins(prof.prize(arena, rank))
+	prof.arena_rewards(arena, rank, prof.now())
 	if rank == 1:
 		p["wins"] += 1
+	if prof.data["referred"] != "" and not prof.data["refer_paid"]:
+		prof.data["refer_paid"] = true
+		_pay_referrer(prof.data["referred"])
 	_save(p)
 
 
@@ -222,6 +236,7 @@ func _player(row: Dictionary) -> Dictionary:
 	prof.save_enabled = false
 	prof.data = prof.merged(row["data"])
 	return {"id": row["id"], "hash": row["token_hash"], "google": row["google_id"] != null, "wins": int(row["online_wins"]),
+		"since": Time.get_unix_time_from_datetime_string(str(row["created_at"]).left(19)),
 		"profile": prof, "dirty": false, "saving": false}
 
 
@@ -250,30 +265,245 @@ func _save(p: Dictionary) -> void:
 	_close_if_idle(p)
 
 
-## {top: [{name, avatar, level, wins, rank, me}], rank}: rank 0 = no arena win yet.
-func _leaders(p: Dictionary) -> Dictionary:
+## Leaderboard. tab: "world", "country", "friends" (wins of this week) or "all" (wins since the start).
+## {tab, wins, rank (0 = no win yet), top: [{code, name, avatar, level, frame, country, wins, rank, me}], last}
+## shortcut: weekly wins live in the jsonb column without an index; add one from about 100,000 players.
+func _leaders(p: Dictionary, tab: String) -> Dictionary:
+	const DOWN := {"error": "The leaderboard can't be reached right now."}
+	var d: Dictionary = p["profile"].data
+	var column := "online_wins"
+	var filter := ""
+	if tab != "all":
+		column = "data->week_wins"
+		filter = "&data->>week=eq.%d" % d["week"]
+	if tab == "country":
+		if d["country"] == "":
+			return {"tab": tab, "top": [], "rank": 0, "wins": d["week_wins"]}
+		filter += "&data->>country=eq." + d["country"]
+	elif tab == "friends":
+		filter += "&id=in.(%s)" % ",".join([p["id"]] + d["friends"])
 	var now := Time.get_ticks_msec() / 1000.0
-	if now - _top_at > TOP_SECONDS:
-		var res := await _http(HTTPClient.METHOD_GET,
-			"players?select=id,name,avatar,level,online_wins&online_wins=gt.0&order=online_wins.desc,created_at&limit=%d" % TOP)
+	var cache: Dictionary = _tops.get(filter, {})
+	if cache.is_empty() or now - cache["at"] > TOP_SECONDS:
+		var res := await _http(HTTPClient.METHOD_GET, "players?select=%s,wins:%s&%s=gt.0%s&order=%s.desc,created_at&limit=%d" % [CARD, column, column, filter, column, TOP])
 		if not res["ok"]:
-			return {"error": "The leaderboard can't be reached right now."}
-		_top = res["rows"]
-		_top_at = now
+			return DOWN
+		for f: String in _tops.keys():
+			if now - _tops[f]["at"] > TOP_SECONDS:
+				_tops.erase(f)
+		cache = {"rows": res["rows"], "at": now}
+		if tab != "friends":
+			_tops[filter] = cache
 	var top := []
+	for i: int in cache["rows"].size():
+		var r := _card(cache["rows"][i])
+		r["wins"] = int(cache["rows"][i]["wins"])
+		r["rank"] = top[i - 1]["rank"] if i > 0 and top[i - 1]["wins"] == r["wins"] else i + 1  # equal wins share a place
+		r["me"] = cache["rows"][i]["id"] == p["id"]
+		top.append(r)
+	var wins: int = p["wins"] if tab == "all" else d["week_wins"]
 	var rank := 0
-	for i in _top.size():
-		var r: Dictionary = _top[i]
-		var wins := int(r["online_wins"])
-		var place: int = top[i - 1]["rank"] if i > 0 and top[i - 1]["wins"] == wins else i + 1  # equal wins share a place
-		top.append({"name": r["name"], "avatar": int(r["avatar"]), "level": int(r["level"]), "wins": wins,
-			"rank": place, "me": r["id"] == p["id"]})
-	if p["wins"] > 0:
-		var ahead := await _http(HTTPClient.METHOD_GET, "players?select=id&limit=1&online_wins=gt.%d" % p["wins"])
+	if wins > 0:
+		var ahead := await _http(HTTPClient.METHOD_GET, "players?select=id&limit=1&%s=gt.%d%s" % [column, wins, filter])
 		if not ahead["ok"]:
-			return {"error": "The leaderboard can't be reached right now."}
+			return DOWN
 		rank = ahead["count"] + 1
-	return {"top": top, "rank": rank}
+	var out := {"tab": tab, "top": top, "rank": rank, "wins": wins}
+	if _has_last_week(p):
+		var last := await _last_rank(p)
+		if last > 0:
+			out["last"] = {"rank": last, "wins": d["last_wins"], "paid": d["week_paid"] == d["last_week"]}
+	return out
+
+
+func _has_last_week(p: Dictionary) -> bool:
+	var d: Dictionary = p["profile"].data
+	return d["last_wins"] > 0 and d["last_week"] == d["week"] - 1
+
+
+## Place in last week's world ranking, 0 if the database does not answer. Players who have not been here
+## since still have it as their current week.
+func _last_rank(p: Dictionary) -> int:
+	var d: Dictionary = p["profile"].data
+	var res := await _http(HTTPClient.METHOD_GET, "players?select=id&limit=1&or=(and(data->>last_week.eq.%d,data->last_wins.gt.%d),and(data->>week.eq.%d,data->week_wins.gt.%d))"
+		% [d["last_week"], d["last_wins"], d["last_week"], d["last_wins"]])
+	return res["count"] + 1 if res["ok"] else 0
+
+
+func _week_prize(p: Dictionary) -> Dictionary:
+	if not _has_last_week(p):
+		return {}
+	var rank := await _last_rank(p)
+	var prof: Node = p["profile"]
+	var prize: Dictionary = prof.week_prize(rank)
+	if prize.is_empty() or not _has_last_week(p) or prof.data["week_paid"] == prof.data["last_week"]:
+		return {}
+	prof.data["week_paid"] = prof.data["last_week"]
+	prof.data["gems"] += prize["gems"]
+	prof.add_coins(prize["coins"])
+	return {"coins": prize["coins"], "gems": prize["gems"], "rank": rank}
+
+
+# ---------------------------------------------------------------- friends
+
+func _card(row: Dictionary) -> Dictionary:
+	return {"code": code_of(row["id"]), "name": row["name"], "avatar": int(row["avatar"]), "level": int(row["level"]),
+		"wins": int(row["online_wins"]), "frame": int(row["frame"]) if row["frame"] != null else 0,
+		"country": row["country"] if row["country"] != null else ""}
+
+
+static func code_of(id: String) -> String:
+	return id.left(8).to_upper()
+
+
+## The loaded player whose id starts with this code; {} = nobody, or the database does not answer.
+func _find(code: Variant) -> Dictionary:
+	if not code is String or code.length() != 8 or not code.is_valid_hex_number():
+		return {}
+	var c: String = code.to_lower()
+	for q: Dictionary in players.values():
+		if q["id"].begins_with(c):
+			return q
+	var res := await _http(HTTPClient.METHOD_GET,
+		"players?select=token_hash&limit=1&id=gte.%s-0000-0000-0000-000000000000&id=lte.%s-ffff-ffff-ffff-ffffffffffff" % [c, c])
+	if not res["ok"] or res["rows"].is_empty():
+		return {}
+	return await _open(res["rows"][0]["token_hash"])
+
+
+func _friends(p: Dictionary, op: String, arg: Variant) -> Dictionary:
+	var prof: Node = p["profile"]
+	var d: Dictionary = prof.data
+	var today: int = prof.day_of(prof.now())
+	if op == "friends":
+		return await _friend_list(p, today)
+	if op == "gifts_take":
+		if d["gift_day"] != today:
+			d["gift_day"] = today
+			d["gift_count"] = 0
+		var n := mini(d["gifts"].size(), prof.FRIEND_GIFTS_A_DAY - d["gift_count"])
+		d["gifts"] = d["gifts"].slice(n)
+		d["gift_count"] += n
+		prof.add_coins(n * prof.FRIEND_GIFT)
+		return {"got": n * prof.FRIEND_GIFT}
+	hold(p)  # stays loaded while the other player is fetched
+	var q := await _find(arg[0] if op == "invite" and arg is Array and arg.size() == 2 else arg)
+	var reply := _with_friend(p, q, op, arg, today)
+	release(p)
+	return reply
+
+
+## The part that changes both players: no waiting in here, so nothing can come in between.
+func _with_friend(p: Dictionary, q: Dictionary, op: String, arg: Variant, today: int) -> Dictionary:
+	if q.is_empty():
+		return {"error": "No player has this ID"}
+	if is_same(p, q):
+		return {"error": "That is your own ID"}
+	var prof: Node = p["profile"]
+	var d: Dictionary = prof.data
+	var e: Dictionary = q["profile"].data
+	var reply := {"ok": true, "name": q["profile"].display_name()}
+	match op:
+		"friend_add":
+			if d["friends"].has(q["id"]):
+				reply = {"error": "You are already friends"}
+			elif d["requests"].has(q["id"]):
+				reply = _befriend(p, q)
+			elif e["requests"].size() >= prof.FRIENDS_MAX:
+				reply = {"error": "This player has too many open requests"}
+			elif not e["requests"].has(p["id"]):
+				e["requests"].append(p["id"])
+		"friend_yes":
+			reply = _befriend(p, q) if d["requests"].has(q["id"]) else {"error": "This request is gone"}
+		"friend_no":
+			d["requests"].erase(q["id"])
+		"friend_remove":
+			d["friends"].erase(q["id"])
+			e["friends"].erase(p["id"])
+		"friend_gift":
+			if not d["friends"].has(q["id"]) or int(d["gift_sent"].get(q["id"], -1)) == today:
+				reply = {"error": "You have sent this friend a gift today"}
+			elif e["gifts"].size() >= prof.FRIENDS_MAX:
+				reply = {"error": "This friend's gift box is full"}
+			else:
+				d["gift_sent"][q["id"]] = today
+				e["gifts"].append(p["id"])
+		"refer":
+			if d["referred"] != "" or p["since"] < Time.get_unix_time_from_system() - REFER_DAYS * 86400:
+				reply = {"error": "Only new players can enter a friend's ID here"}
+			elif e["referred"] == code_of(p["id"]):
+				reply = {"error": "You invited this player yourself"}
+			else:
+				d["referred"] = code_of(q["id"])
+				d["gems"] += prof.REFER_GEMS
+				prof.add_coins(prof.REFER_COINS)
+				_befriend(p, q)
+				reply.merge({"coins": prof.REFER_COINS, "gems": prof.REFER_GEMS})
+		"invite":
+			var room: String = arg[1] if arg is Array and arg[1] is String else ""
+			if not d["friends"].has(q["id"]) or room.length() != 4 or not ("A" + room).is_valid_ascii_identifier():
+				reply = {"error": "You can only invite friends"}
+			else:
+				_invites[q["id"]] = {"from": p["id"], "room": room, "at": Time.get_ticks_msec() / 1000.0}
+	_save(q)
+	return reply
+
+
+func _befriend(p: Dictionary, q: Dictionary) -> Dictionary:
+	var a: Dictionary = p["profile"].data
+	var b: Dictionary = q["profile"].data
+	if maxi(a["friends"].size(), b["friends"].size()) >= p["profile"].FRIENDS_MAX:
+		return {"error": "One of you has too many friends already"}
+	for pair in [[a, q["id"]], [b, p["id"]]]:
+		pair[0]["requests"].erase(pair[1])
+		if not pair[0]["friends"].has(pair[1]):
+			pair[0]["friends"].append(pair[1])
+	return {"ok": true, "friends": true, "name": q["profile"].display_name()}
+
+
+## {friends, requests, gifts: player cards, invite: {room, name}, can_refer}. Friends also have online and gift (can be sent).
+func _friend_list(p: Dictionary, today: int) -> Dictionary:
+	var d: Dictionary = p["profile"].data
+	var out := {"friends": [], "requests": [], "gifts": [],
+		"can_refer": d["referred"] == "" and p["since"] >= Time.get_unix_time_from_system() - REFER_DAYS * 86400}
+	var ids := {}
+	for id: String in d["friends"] + d["requests"] + d["gifts"]:
+		ids[id] = true
+	if ids.is_empty():
+		return out
+	var res := await _http(HTTPClient.METHOD_GET, "players?select=%s&id=in.(%s)" % [CARD, ",".join(ids.keys())])
+	if not res["ok"]:
+		return {"error": "Your friends can't be reached right now."}
+	var cards := {}
+	for row: Dictionary in res["rows"]:
+		cards[row["id"]] = _card(row)
+	var here := {}
+	for q: Dictionary in of_peer.values():
+		here[q["id"]] = true
+	for list: String in ["friends", "requests", "gifts"]:
+		for id: String in d[list]:
+			if cards.has(id):
+				var c: Dictionary = cards[id].duplicate()
+				if list == "friends":
+					c["online"] = here.has(id)
+					c["gift"] = int(d["gift_sent"].get(id, -1)) != today
+				out[list].append(c)
+	var inv: Dictionary = _invites.get(p["id"], {})
+	if not inv.is_empty() and Time.get_ticks_msec() / 1000.0 - inv["at"] < INVITE_SECONDS and cards.has(inv["from"]):
+		out["invite"] = {"room": inv["room"], "name": cards[inv["from"]]["name"]}
+	else:
+		_invites.erase(p["id"])
+	return out
+
+
+func _pay_referrer(code: String) -> void:
+	var q := await _find(code)
+	if q.is_empty() or q["profile"].data["refer_count"] >= REFER_MAX:
+		return
+	q["profile"].data["refer_count"] += 1
+	q["profile"].data["gems"] += q["profile"].REFER_GEMS
+	q["profile"].add_coins(q["profile"].REFER_COINS)
+	_save(q)
 
 
 ## {ok, rows, count}: count = all matching rows, also those beyond a limit.

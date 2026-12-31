@@ -42,7 +42,7 @@ const AWAY_SECONDS := 60.0         # how long a seat (and, in total, the turn ti
 const CATCH_UP := 5.0              # a returning phone first plays what it missed
 const LAN_TAG := "ASHTA1"
 const ARENA_COUNT := 5            # quick-match arenas (see Profile.ARENAS)
-const CHAT_PHRASES := 8           # quick-chat lines (text lives in the client)
+const CHAT_PHRASES := 24          # quick-chat lines, then emojis (they live in the client: main.gd)
 const CHAT_GAP := 1.5             # seconds between chat lines per player
 const MAX_LEVEL := 999
 
@@ -128,7 +128,7 @@ func is_connected_to_server() -> bool:
 
 
 ## Asks the game server something about this player's account ("sync", "daily", "gift", "lucky", "buy",
-## "leaders") and takes over the coins and items it reports. Connects for it if needed. The reply has
+## "leaders", "friends"...: see accounts.gd) and takes over the coins and items it reports. Connects for it if needed. The reply has
 ## "error" if it did not work ("" = cancelled).
 func account(op: String, arg: Variant = null) -> Dictionary:
 	while _asking:
@@ -684,6 +684,7 @@ func _start_room(room: Dictionary) -> void:
 		members[i]["seat"] = seats[i]
 		names[seats[i]] = members[i]["name"]
 		infos[seats[i]] = {"level": members[i]["level"], "avatar": members[i]["avatar"], "bot": members[i]["bot"]}
+		infos[seats[i]].merge(members[i].get("look", {}))
 	var state := GameState.new(seats)
 	room["state"] = state
 	var snap := state.to_dict()
@@ -922,7 +923,10 @@ func _add_member(room: Dictionary, pid: int, player_name: String) -> void:
 	if n.is_empty():
 		n = "Player"
 	var info: Dictionary = peer_info.get(pid, {"level": 1, "avatar": 0})
-	var m := {"peer": pid, "name": n, "bot": false, "seat": -1, "level": info["level"], "avatar": info["avatar"]}
+	var m := {"peer": pid, "name": n, "bot": false, "seat": -1, "level": info["level"], "avatar": info["avatar"], "look": {}}
+	var known: Dictionary = accounts.of_peer.get(pid, {}) if accounts else {}
+	if not known.is_empty():
+		m["look"] = {"code": Accounts.code_of(known["id"]), "frame": known["profile"].data["frame"], "country": known["profile"].data["country"]}
 	if room["public"]:
 		m["account"] = accounts.of_peer[pid]
 		accounts.hold(m["account"])
@@ -934,7 +938,7 @@ func _send_lobby(room: Dictionary) -> void:
 	var players: Array = []
 	for m: Dictionary in room["members"]:
 		players.append({"name": m["name"], "bot": m["bot"], "host": m["peer"] == room["host"],
-			"level": m["level"], "avatar": m["avatar"]})
+			"level": m["level"], "avatar": m["avatar"]}.merged(m.get("look", {})))
 	var starts_in := maxf(0.0, room["auto_start"] - _now()) if room["public"] else -1.0
 	for m: Dictionary in room["members"]:
 		if not m["bot"]:

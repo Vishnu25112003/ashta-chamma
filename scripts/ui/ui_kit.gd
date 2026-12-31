@@ -271,7 +271,7 @@ static func plaque(text: String, size: Vector2, font_size: int, laurel := false)
 
 ## Card with an ornate gold frame over a coloured, softly lit field. Pictures go into its child
 ## "Inner" (clipped to the frame); anything else on top of the card itself.
-static func framed_card(size: Vector2, color: Color) -> Control:
+static func framed_card(size: Vector2, color: Color, with_crest := true) -> Control:
 	var root := Control.new()
 	root.custom_minimum_size = size
 	root.size = size
@@ -306,6 +306,8 @@ static func framed_card(size: Vector2, color: Color) -> Control:
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(frame)
+	if not with_crest:
+		return root
 	var crest := icon("res://art/ui/crest.png", size.x * 0.34)
 	crest.position = Vector2(size.x * 0.33, -size.x * 0.17)
 	crest.size = crest.custom_minimum_size
@@ -522,6 +524,8 @@ void fragment() {
 	if ring_name == "ring_ornate":  # its ornaments stand out, so the opening is smaller
 		face.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, int(size * 0.115))
 	root.add_child(face)
+	if ring_name == "":  # framed by Drawn.portrait
+		return root
 	var ring := TextureRect.new()
 	ring.texture = tex(ring_name)
 	ring.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -591,3 +595,189 @@ static func pop_in(c: Control, dur := 0.22) -> void:
 	var tw := c.create_tween().set_parallel(true)
 	tw.tween_property(c, "modulate:a", 1.0, dur)
 	tw.tween_property(c, "scale", Vector2.ONE, dur).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+# ---------------------------------------------------------------- shared by the pages and pop-ups
+
+## A layer over `page` that shrinks when what it holds is taller than the screen (wide windows).
+static func fit_holder(page: Control) -> Control:
+	var holder := Control.new()
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	page.add_child(holder)
+	var fit_it := func() -> void:
+		if holder.get_child_count() > 0:
+			var need: float = (holder.get_child(0) as Control).get_combined_minimum_size().y + 40
+			holder.pivot_offset = holder.size / 2
+			holder.scale = Vector2.ONE * minf(1.0, holder.size.y / need)
+	holder.resized.connect(fit_it)
+	holder.child_entered_tree.connect(func(c: Node) -> void:
+		(c as Control).grow_vertical = Control.GROW_DIRECTION_BOTH
+		(c as Control).minimum_size_changed.connect(fit_it)
+		fit_it.call_deferred())
+	return holder
+
+
+## Text for a time left: 3d 04h, 2h 05m or 04:59.
+static func time_left(sec: int) -> String:
+	if sec >= 86400:
+		return "%dd %02dh" % [sec / 86400, sec / 3600 % 24]
+	return "%dh %02dm" % [sec / 3600, sec / 60 % 60] if sec >= 3600 else "%02d:%02d" % [sec / 60, sec % 60]
+
+
+## Rounded box in one colour with a gold (or other) edge.
+static func box(color: Color, radius := 16, border := FRAME, width := 2, content := Vector4(14, 8, 14, 10)) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.set_corner_radius_all(radius)
+	sb.border_color = border
+	sb.set_border_width_all(width)
+	sb.content_margin_left = content.x
+	sb.content_margin_top = content.y
+	sb.content_margin_right = content.z
+	sb.content_margin_bottom = content.w
+	return sb
+
+
+static func centred(l: Label, wrap := false) -> Label:
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if wrap:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+
+## A number on a red dot; hidden at 0.
+static func badge(side := 34.0) -> Panel:
+	var dot := notify_dot(side)
+	var l := centred(label("", int(side * 0.6), Color.WHITE, 0))
+	l.name = "Count"
+	l.add_theme_font_override("font", font(800))
+	l.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dot.add_child(l)
+	dot.visible = false
+	return dot
+
+
+static func set_badge(dot: Control, n: int) -> void:
+	dot.visible = n > 0
+	(dot.get_node("Count") as Label).text = str(n)
+
+
+## An arena's picture in a gold frame with its name on a plaque: arena cards, versus and results.
+static func emblem(arena_i: int, width: float) -> Control:
+	var h := width * 0.62
+	var root := Control.new()
+	root.custom_minimum_size = Vector2(width, h + width * 0.13)
+	root.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pic := framed_card(Vector2(width * 0.8, h), Color("#4a0d17"))
+	pic.position.x = width * 0.1
+	var art := TextureRect.new()
+	art.texture = tex("arena_%d" % arena_i)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pic.get_node("Inner").add_child(art)
+	root.add_child(pic)
+	var p := plaque(Profile.ARENAS[arena_i]["name"], Vector2(width, width * 0.25), int(width * 0.078))
+	p.position.y = h - width * 0.12
+	p.size = p.custom_minimum_size
+	root.add_child(p)
+	return root
+
+
+## Picture and text for one reward: {coins}, {gems}, {item}, {chest}, {xp} or {points} (season pass).
+static func reward_look(r: Dictionary) -> Array:
+	if r.get("item", "") != "":
+		return [ItemLooks.icon(r["item"]), Profile.item(r["item"])["name"]]
+	if r.has("chest"):
+		return [tex("icon_chest_%d" % r["chest"]), Profile.CHESTS[r["chest"]]["name"]]
+	if r.get("gems", 0) > 0:
+		return [tex("icon_gem"), format_coins(r["gems"])]
+	if r.has("xp"):
+		return [tex("icon_xp"), "+%d XP" % r["xp"]]
+	if r.has("points"):
+		return [tex("icon_crown"), "+%d pass" % r["points"]]
+	return [tex("icon_coins"), format_coins(r.get("coins", 0))]
+
+
+## One reward as a small gold-edged card.
+static func reward_card(r: Dictionary, side := Vector2(120, 136)) -> PanelContainer:
+	var look := reward_look(r)
+	var p := PanelContainer.new()
+	p.custom_minimum_size = side
+	p.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_theme_stylebox_override("panel", box(Color("#7a1a28"), int(side.x * 0.12), FRAME, 3, Vector4(4, 6, 4, 4)))
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 0)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	var pic := icon("coin", side.y * 0.56)
+	pic.texture = look[0]
+	pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(pic)
+	var fs := int(side.x * 0.17)
+	var l := centred(label(look[1], fs if look[1].length() < 10 else int(fs * 0.78), CREAM, 4))
+	l.add_theme_font_override("font", font(800))
+	v.add_child(l)
+	return p
+
+
+## Row of tabs that look like the pages' other tabs. items: [[id, text]...]. `pick` gets the id.
+static func tabs(items: Array, current: String, pick: Callable) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 6)
+	var w: float = (fit(700) - 6.0 * (items.size() - 1)) / items.size()
+	for e: Array in items:
+		var b := Button.new()
+		b.name = e[0]
+		b.text = e[1]
+		b.custom_minimum_size = Vector2(w, 64)
+		b.add_theme_font_override("font", font(800))
+		b.add_theme_font_size_override("font_size", 25)
+		var on: bool = e[0] == current
+		for st in ["normal", "hover", "pressed", "focus"]:
+			b.add_theme_stylebox_override(st, row_box(on, Vector4(6, 6, 6, 8)))
+		b.pressed.connect(pick.bind(e[0]))
+		h.add_child(b)
+	return h
+
+
+## Gold paper falling over `parent`.
+static func confetti(parent: Control) -> void:
+	var c := CPUParticles2D.new()
+	var img := Image.create(12, 7, false, Image.FORMAT_RGBA8)
+	img.fill(Color.WHITE)
+	c.texture = ImageTexture.create_from_image(img)
+	c.position = Vector2(parent.size.x / 2, -20)
+	c.amount = 90
+	c.lifetime = 3.2
+	c.one_shot = true
+	c.explosiveness = 0.35
+	c.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+	c.emission_rect_extents = Vector2(parent.size.x / 2, 10)
+	c.direction = Vector2.DOWN
+	c.spread = 25
+	c.gravity = Vector2(0, 260)
+	c.initial_velocity_min = 120
+	c.initial_velocity_max = 360
+	c.angular_velocity_min = -360
+	c.angular_velocity_max = 360
+	c.angle_max = 360
+	c.scale_amount_min = 1.0
+	c.scale_amount_max = 2.2
+	var g := Gradient.new()
+	g.set_color(0, Color("#ffe07a"))
+	g.set_color(1, Color("#ff9a2b"))
+	g.add_point(0.5, Color("#e0304a"))
+	g.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CONSTANT
+	c.color_initial_ramp = g
+	c.finished.connect(c.queue_free)
+	parent.add_child(c)
+	c.emitting = true

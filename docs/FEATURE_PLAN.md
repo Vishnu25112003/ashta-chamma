@@ -33,8 +33,7 @@ Build from that section; anything under "Open" still needs an answer.
    - [x] The Supabase secret key is in Render as `DATA_KEY` (2026-12-29). Never into the app, git or a chat.
 4. [ ] The game uses the live address (`Net.LIVE_SERVER`; test scripts use a local server). Tested live (2026-12-29).
    Still to do: test on two phones on different networks.
-5. [ ] Google sign-in. The database already keeps a backup of level, XP and stats, but the phone overwrites it on
-   every contact: signing in on a new phone must load that backup first.
+5. [x] Google sign-in (commit c1a492f): signing in on a new phone loads the backup of level, XP and stats first.
 
 ## How accounts work
 

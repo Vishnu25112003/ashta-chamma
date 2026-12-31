@@ -11,6 +11,7 @@ const TESTS := [
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
 	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data", "test_daily_tasks",
+	"test_chests", "test_season_pass", "test_week", "test_lucky_miss", "test_level_looks",
 ]
 
 
@@ -240,6 +241,83 @@ func test_lan_code() -> bool:
 	for bad in ["", "AB", "ABCDE", "AB1!", "IOIO"]:
 		eq(net.lan_code_ip(bad, "192.168.1.2"), "", "bad code " + bad)
 	eq(net.lan_code_ip("ABCD", ""), "", "no network")
+	return true
+
+
+func test_chests() -> bool:
+	var p := fresh_profile()
+	var t := 1.8e9
+	for i in p.CHEST_SLOTS + 2:
+		p.arena_rewards(0, 1, t)
+	eq(p.data["chests"].size(), p.CHEST_SLOTS, "no more chests than places")
+	p.arena_rewards(0, 2, t)
+	eq(p.data["chests"].size(), p.CHEST_SLOTS, "a loser gets none")
+	eq(p.act("chest_open", 0, t), {}, "still locked")
+	eq(p.act("chest_open", 99, t), {}, "no such chest")
+	eq(p.act("chest_open", "0", t), {}, "a bad argument is ignored")
+	var coins: int = p.data["coins"]
+	var got: Dictionary = p.act("chest_open", 0, t + p.CHESTS[0]["hours"] * 3600)
+	eq(got["coins"] >= p.CHESTS[0]["coins"][0] and p.data["coins"] == coins + got["coins"], true, "opened when its time came")
+	eq(p.data["chests"].size(), p.CHEST_SLOTS - 1, "and gone")
+	p.data["gems"] = 0
+	eq(p.act("chest_skip", 0, t), {}, "no gems, no early opening")
+	p.data["gems"] = 50
+	eq(p.act("chest_skip", 0, t).has("type"), true, "opened early")
+	eq(p.data["chests"].size(), p.CHEST_SLOTS - 2, "early opening uses the chest up")
+	return true
+
+
+func test_season_pass() -> bool:
+	var p := fresh_profile()
+	var t := 1.8e9
+	p.roll(t)
+	eq(p.act("pass", [0, false], t), {}, "step 1 not reached")
+	p.pass_add(p.PASS_STEP, t)
+	eq(p.act("pass", [0, true], t), {}, "premium not bought")
+	eq(p.act("pass", [0, false], t).get("coins", 0), p.PASS_FREE[0]["coins"], "free step 1")
+	eq(p.act("pass", [0, false], t), {}, "only once")
+	eq(p.act("pass", [-1, false], t), {}, "no such step")
+	eq(p.act("pass", [0], t), {}, "a bad argument is ignored")
+	p.roll(t + p.PASS_DAYS * 86400.0)
+	eq([p.data["pass_points"], p.data["pass_free"].size()], [0, 0], "a new season starts empty")
+	return true
+
+
+func test_week() -> bool:
+	var p := fresh_profile()
+	var t := 1.8e9
+	p.roll(t)
+	p.arena_rewards(0, 1, t)
+	p.arena_rewards(0, 2, t)
+	eq(p.data["week_wins"], 1, "only wins count")
+	p.roll(t + 7 * 86400.0)
+	eq([p.data["week_wins"], p.data["last_wins"]], [0, 1], "a new week keeps last week's wins")
+	eq(p.week_prize(1)["coins"] > p.week_prize(10)["coins"], true, "first gets more")
+	eq(p.week_prize(51), {}, "place 51 gets nothing")
+	eq(p.week_of(4 * 86400.0 - p.DAY_BIAS) - p.week_of(4 * 86400.0 - p.DAY_BIAS - 1), 1, "weeks start on Monday, midnight in India")
+	return true
+
+
+func test_lucky_miss() -> bool:
+	var p := fresh_profile()
+	var t := 1.8e9
+	eq(p.act("lucky_again", null, t).has("error"), true, "no second throw before a miss")
+	p.data["gems"] = p.LUCKY_AGAIN_GEMS
+	eq(p.claim_lucky(2, t), 0, "two up is a miss")
+	eq(p.lucky_again_ready(t), true, "try again")
+	eq(p.act("lucky_again", null, t).has("ups"), true, "thrown again")
+	eq(p.data["gems"], 0, "for gems")
+	return true
+
+
+func test_level_looks() -> bool:
+	var p := fresh_profile()
+	eq(p.AVATAR_LEVELS.size(), p.AVATARS, "a level for every avatar")
+	eq([p.FRAMES.size(), p.FRAMES[0]["level"]], [15, 1], "15 frames, the first is free")
+	eq([p.title_of(1), p.title_of(9), p.title_of(99)], ["Beginner", "Skilled", "Legend"], "titles")
+	eq(p.PASS_FREE.size(), p.PASS_PAID.size(), "both pass tracks have the same steps")
+	for r: Dictionary in p.PASS_FREE + p.PASS_PAID:
+		eq(not r.has("item") or not p.item(r["item"]).is_empty(), true, "pass item exists")
 	return true
 
 

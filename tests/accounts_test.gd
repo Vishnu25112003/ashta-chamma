@@ -61,7 +61,7 @@ func _client() -> void:
 	eq((await net.account("gift"))["got"], 0, "not twice, whatever the phone says")
 	eq((await net.account("daily"))["got"], 100, "daily reward")
 	var lucky: Dictionary = await net.account("lucky")
-	eq(lucky["got"] > 0, true, "lucky throw")
+	eq(lucky["got"], prof.LUCKY_COINS[8 if lucky["ups"] == 0 else lucky["ups"]], "lucky throw")
 	eq(prof.data["coins"], 700 + lucky["got"], "coins add up")
 	prof.data["level"] = 3
 	eq((await net.account("buy", "pawn_glass"))["got"], 1, "buys an item")

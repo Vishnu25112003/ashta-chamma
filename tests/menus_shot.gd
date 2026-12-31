@@ -24,12 +24,13 @@ func _initialize() -> void:
 	await _shot("m_arena_locked")
 	h._set_arena(0)
 	h.show_page("home")
-	for d in ["open_cpu", "open_pass", "open_friends", "open_wifi", "open_daily", "open_settings", "open_rules", "open_avatars"]:
+	for d in ["open_cpu", "open_pass", "open_friends", "open_wifi", "open_daily", "open_tasks", "open_free_rewards", "open_lucky_again", "open_chests",
+			"open_chest_odds", "open_offer", "open_rate", "open_invite", "open_settings", "open_rules"]:
 		h.call(d)
 		await create_timer(0.35).timeout
 		await _shot("m_" + d)
 		h.close_dialog()
-	for p in ["shop", "collection", "leaders", "profile"]:
+	for p in ["shop", "collection", "leaders", "profile", "friends", "events", "pass"]:
 		h.show_page(p)
 		await create_timer(0.35).timeout
 		await _shot("m_page_" + p)

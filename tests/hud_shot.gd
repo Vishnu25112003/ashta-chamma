@@ -38,9 +38,11 @@ func _initialize() -> void:
 	main.seat_captures[0] = 2
 	main.get_node("/root/Profile").data["xp"] = 90
 	main._show_game_over()
-	await create_timer(1.3).timeout
-	await _shot("h_results")
 	await create_timer(1.2).timeout
+	await _shot("h_band")
+	await create_timer(2.4).timeout
+	await _shot("h_results")
+	await create_timer(1.6).timeout
 	await _shot("h_levelup")
 	print("HUD DONE level=", main.get_node("/root/Profile").data["level"])
 	quit(0)

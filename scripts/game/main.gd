@@ -16,7 +16,8 @@ const PAD_SCALE_TALL := 1.5
 const FOE_ROOM := 160.0     # portrait: height kept free above the board for the opponents' throws
 const PAD_TOP := 0.11       # height of the felt, before scaling
 const BOARD_HALF := 4.35    # half the cloth's width, border included
-const CHAT_LINES: Array[String] = ["Ashta!", "Chamma!", "Nice move!", "Oops!", "Hurry up!", "Good luck!", "Well played!", "Ha ha!"]
+const CHAT_LINES: Array[String] = ["Ashta!", "Chamma!", "Nice move!", "Oops!", "Hurry up!", "Good luck!", "Well played!", "Ha ha!",
+	"Hello!", "Thank you!", "So close!", "What a throw!", "Lucky you!", "My turn soon!", "One more game?", "Bye!"]  # then the emojis, see Net.CHAT_PHRASES
 
 var state: GameState
 var busy := false
@@ -31,6 +32,7 @@ var queue: Array = []          # [result, snapshot] pairs waiting to be animated
 var processing := false
 var action_seq := 0           # bumps on every result; stale delayed actions check it
 var pending_op := ""           # online action to run once connected ("create" / "join")
+var challenge := ""            # code of the friend to invite into the room that is being created
 
 var cam: Camera3D
 var pawns_root: Node3D
@@ -60,7 +62,8 @@ var over_panel: Control
 var over_list: Label
 var bottom_bar: Control
 var ui_root: Control
-var chat_menu: GridContainer
+var chat_menu: PanelContainer
+var chat_tab := "chat"
 var tools_box: BoxContainer
 var chat_last := -100.0
 var paused := false
@@ -91,12 +94,17 @@ var lobby_deadline := -1.0
 var bot_seats: Array[int] = []  # local games: seats played by the computer
 var online_bots: Array[int] = []  # computer players in an online game, as it started
 var seat_avatar := {}  # seat -> character / avatar index
+var seat_info := {}    # online: seat -> {code, frame, country, ...} from the server
 var seat_level := {}   # seat -> level shown on the player card (online)
 var seat_captures := {}  # seat -> pawns captured this game
 var last_local := [4, 3]  # last offline game: players, computer players
 var sun: DirectionalLight3D
 var board_node: Node3D
 var pad_node: Node3D
+var pass_before := 0     # season pass points then; the server adds them, so show only what arrived
+var chests_before := 0   # chests you had when the match began
+var clock_called := false  # "Clock is ticking!" was shown this turn
+var search: VersusUI     # over the lobby while an arena looks for an opponent
 var lucky_active := false
 var lucky_result := {}
 var _fps_t := 0.0
@@ -126,6 +134,7 @@ func _ready() -> void:
 	_show_menu()
 	if Profile.save_enabled:  # not in tests: every sync of a new player makes an account
 		Net.account("sync")
+		home.welcome()
 	get_tree().quit_on_go_back = false
 
 
@@ -225,6 +234,16 @@ func _build_world() -> void:
 ## Seat 0-3 as this screen sees it: 0 = the bottom side (you, when playing online), then anti-clockwise.
 func _side(seat: int) -> int:
 	return posmod(seat - (my_seat if online else 0), 4)
+
+
+## Two players in portrait sit side by side on top, you on the left.
+func _two() -> bool:
+	return not UIKit.wide and state != null and state.seats.size() == 2
+
+
+## Which of `corners` holds this seat's panel.
+func _corner(seat: int) -> int:
+	return _side(seat) if not _two() else 3 if _side(seat) == 0 else 2
 
 
 ## The view is turned so that your own side of the board is at the bottom.
@@ -420,8 +439,9 @@ func _aim_camera() -> void:
 func _aim_tall(turn: Basis, size: Vector2) -> void:
 	var inset := home._safe_insets()
 	var panels_end: float = inset[0] + TALL_TOP + PANEL_SIZE.y
+	var low: float = 0.0 if _two() else PANEL_SIZE.y  # with two players there are no panels under the board
 	var top := panels_end + FOE_ROOM
-	var bottom: float = size.y - inset[1] - TALL_BOTTOM - PANEL_SIZE.y - 12
+	var bottom: float = size.y - inset[1] - TALL_BOTTOM - low - 12
 	var focal := size.y / 2 / tan(deg_to_rad(cam.fov / 2))
 	var dist := 20.0
 	pad_scale = PAD_SCALE_TALL
@@ -478,6 +498,7 @@ func _start_game(n: int, bots := 0) -> void:
 		seat_names[0] = me if me != "" else "You"
 	game_mode = "practice"
 	last_local = [n, bots]
+	seat_info.clear()
 	seat_level.clear()
 	for b in bot_seats:
 		seat_level[b] = maxi(1, Profile.data["level"] + randi_range(-1, 2))
@@ -496,13 +517,15 @@ func _on_online_start(snapshot: Dictionary, names: Array, seat: int, infos: Arra
 	for s in 4:
 		if names[s] != "":
 			seat_names[s] = names[s]
-	lobby_panel.visible = false
+	_close_lobby()
 	var snap_state := GameState.from_dict(snapshot)
 	var known := {}
 	online_bots.clear()
 	seat_level.clear()
+	seat_info.clear()
 	for s2 in infos.size():
 		if infos[s2] is Dictionary and not infos[s2].is_empty():
+			seat_info[s2] = infos[s2]
 			seat_level[s2] = int(infos[s2].get("level", 1))
 			if infos[s2].get("bot", false):
 				online_bots.append(s2)
@@ -522,19 +545,26 @@ func _mode_title() -> String:
 	return "vs Computer" if not bot_seats.is_empty() else "Pass & Play"
 
 
+## What the versus and results screens show about a player.
+func _person(s: int) -> Dictionary:
+	var mine := s == (my_seat if online else 0)
+	var info: Dictionary = seat_info.get(s, {})
+	var bot := (online_bots if online else bot_seats).has(s)
+	return {"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar.get(s, s), "color": SEAT_COLORS[s], "bot": bot,
+		"frame": Profile.data["frame"] if mine else clampi(int(info.get("frame", 0)), 0, Profile.FRAMES.size() - 1),
+		"country": Profile.data["country"] if mine else str(info.get("country", "")), "code": "" if mine or bot else str(info.get("code", ""))}
+
+
 func _versus_screen() -> VersusUI:
-	var players := []
-	for s: int in state.seats:
-		players.append({"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar[s], "color": SEAT_COLORS[s],
-			"bot": (online_bots if online else bot_seats).has(s)})
-	var arena_on := game_mode == "arena"
+	var order := state.seats.duplicate()
+	if online:  # you first
+		order.erase(my_seat)
+		order.push_front(my_seat)
 	var note: String = {"friends": "Friendly game: no entry fee, full XP",
 		"training": "Nobody else is here now: train against the computer. No fee, no prize, not on the leaderboard."
 		}.get(game_mode, "Practice game: no entry fee, half XP")
-	return VersusUI.new(_mode_title(), players, Profile.ARENAS[game_arena]["fee"] if arena_on else 0,
-		[Profile.prize(game_arena, 1)],
-		note,
-		versus_seconds, not online)
+	return VersusUI.new(_mode_title(), order.map(_person), game_arena if game_mode in ["arena", "training"] else -1,
+		Profile.ARENAS[game_arena]["fee"] if game_mode == "arena" else 0, note, versus_seconds, not online)
 
 
 func _begin(new_state: GameState) -> void:
@@ -542,6 +572,8 @@ func _begin(new_state: GameState) -> void:
 	heard_turn = -1
 	Sfx.music("match")
 	seat_captures.clear()
+	chests_before = Profile.data["chests"].size()
+	pass_before = Profile.data["pass_points"]
 	queue.clear()
 	awaiting = false
 	processing = false
@@ -582,7 +614,7 @@ func _begin(new_state: GameState) -> void:
 
 ## A player's panel reacts to the game: it jumps for joy (cheer, pump) or shakes (sad, shrug, out).
 func _react(seat: int, kind: String) -> void:
-	var c := corners[_side(seat)]
+	var c := corners[_corner(seat)]
 	c.pivot_offset = c.size / 2
 	var tw := c.create_tween()
 	if kind in ["cheer", "pump"]:
@@ -624,6 +656,9 @@ func _process(delta: float) -> void:
 	if time_left <= 3.0 and ceili(time_left) != ceili(time_left - delta) and _my_turn():
 		Sfx.play("tick")
 	time_left -= delta
+	if time_left <= 5.0 and not clock_called:
+		clock_called = true
+		_bubble(state.current, UIKit.label("Clock is ticking!", 22, UIKit.RUBY, 0))
 	timer_bar.value = maxf(time_left, 0.0)
 	if player_cards.has(state.current):
 		var ring: TextureProgressBar = player_cards[state.current]["ring"]
@@ -869,6 +904,7 @@ func _after_action() -> void:
 		return
 	selected_roll = 0
 	time_left = GameRules.TURN_SECONDS
+	clock_called = false
 	timer_bar.max_value = GameRules.TURN_SECONDS
 	timer_bar.value = time_left
 	_rebuild_cards()
@@ -884,7 +920,7 @@ func _after_action() -> void:
 	if state.phase == GameState.Phase.MOVE:
 		if mine:
 			_show_marks()
-			hint_label.text = "%s: tap a glowing pawn to move" % ("Your turn" if you else who)
+			hint_label.text = "Tap a glowing pawn" if not UIKit.wide else "%s: tap a glowing pawn to move" % ("Your turn" if you else who)
 			var forced := state.forced_move(auto_pawn)
 			if not forced.is_empty():
 				_auto_move(forced)
@@ -1102,22 +1138,20 @@ func _build_ui() -> void:
 	var tools := BoxContainer.new()
 	tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(tools)
-	for e in [["chat", "Quick chat", _toggle_chat], ["pause", "Pause", _open_pause]]:
+	for e in [["chat", "Quick chat", _toggle_chat], ["", "Menu", _open_pause]]:
 		var b := UIKit.round_button(e[0], 78)
 		b.tooltip_text = e[1]
 		b.pressed.connect(e[2])
+		if e[0] == "":
+			var lines := Drawn.menu(42)
+			lines.position = Vector2(18, 17)
+			b.add_child(lines)
 		tools.add_child(b)
 	tools_box = tools
-	chat_menu = GridContainer.new()
-	chat_menu.columns = 2
-	chat_menu.add_theme_constant_override("h_separation", 8)
-	chat_menu.add_theme_constant_override("v_separation", 8)
+	chat_menu = PanelContainer.new()
+	chat_menu.add_theme_stylebox_override("panel", UIKit.box(Color(0.16, 0.04, 0.05, 0.97), 24, UIKit.FRAME, 3, Vector4(12, 12, 12, 14)))
 	chat_menu.visible = false
 	hud.add_child(chat_menu)
-	for i in CHAT_LINES.size():
-		var cb := UIKit.button(CHAT_LINES[i], "wood", Vector2(170, 52), 20)
-		cb.pressed.connect(_send_chat.bind(i))
-		chat_menu.add_child(cb)
 
 	banner = Label.new()
 	banner.set_anchors_preset(Control.PRESET_CENTER)
@@ -1191,11 +1225,11 @@ func _build_ui() -> void:
 	over_list = Label.new()  # plain ranking text (tests and logs)
 
 
-const TALL_TOP := 98.0      # portrait: space above the upper player panels (pot, chat and pause)
-const TALL_BOTTOM := 290.0  # portrait: space under the lower player panels (pad, THROW, hint)
+const TALL_TOP := 98.0      # portrait: space above the upper player panels (the pot)
+const TALL_BOTTOM := 290.0  # portrait: space under the lower player panels (pad, THROW, then chat, hint, menu)
 
 ## Places the match UI. Wide: panels in the corners, tools left, THROW right. Portrait, from the top:
-## chat / pot / pause, two panels, board, two panels, pad and THROW, hint.
+## pot, two panels, board, two panels (3 or 4 players), pad and THROW, then chat / hint / menu.
 func _layout_match() -> void:
 	if home == null:
 		return  # still building
@@ -1211,13 +1245,13 @@ func _layout_match() -> void:
 	elif lucky_active:
 		_place(throw_box, Control.PRESET_CENTER_BOTTOM, 90, -inset[1])
 	else:
-		_place(throw_box, Control.PRESET_BOTTOM_RIGHT, 40, -inset[1] - 46)
-	(hint_label.get_parent() as Control).offset_bottom = -12 - (inset[1] if tall else 0)
+		_place(throw_box, Control.PRESET_BOTTOM_RIGHT, 60, -inset[1] - 34)
+	(hint_label.get_parent() as Control).offset_bottom = (-30.0 - inset[1]) if tall else -12.0
 	tools_box.vertical = not tall
-	if tall:  # one button at each end of the top row
+	if tall:  # one button in each lower corner
 		tools_box.add_theme_constant_override("separation", roundi(get_viewport().get_visible_rect().size.x - 40 - 2 * 78))
-		_place(tools_box, Control.PRESET_TOP_LEFT, 20, inset[0] - 10)
-		_place(chat_menu, Control.PRESET_TOP_LEFT, 20, inset[0] + TALL_TOP - 20)
+		_place(tools_box, Control.PRESET_BOTTOM_LEFT, 16, -inset[1])
+		_place(chat_menu, Control.PRESET_BOTTOM_LEFT, 16, -inset[1] - 92)
 	else:
 		tools_box.add_theme_constant_override("separation", 14)
 		_place(tools_box, Control.PRESET_CENTER_LEFT, 26)
@@ -1256,10 +1290,18 @@ func _show_menu() -> void:
 	_clear_marks()
 	menu_panel.visible = true
 	lobby_deadline = -1.0
-	lobby_panel.visible = false
+	challenge = ""
+	_close_lobby()
 	over_panel.visible = false
 	top_bar.visible = false
 	bottom_bar.visible = false
+
+
+func _close_lobby() -> void:
+	lobby_panel.visible = false
+	if search:
+		search.queue_free()
+		search = null
 
 
 # ---------------------------------------------------------------- online
@@ -1394,6 +1436,9 @@ func _on_lobby(info: Dictionary) -> void:
 	lobby_buttons.vertical = not UIKit.wide
 	lobby_panel.visible = true
 	lobby_deadline = -1.0
+	if search and not info["public"]:
+		search.queue_free()
+		search = null
 	var title: Label = lobby_name.get_node("Text")
 	var code: Label = lobby_code.get_node("Text")
 	title.text = "Play with Friends"
@@ -1408,6 +1453,13 @@ func _on_lobby(info: Dictionary) -> void:
 		lobby_title.text = "FINDING PLAYERS"
 		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.prize(ar, 1))])
 		notes.append("If nobody joins, you train against the computer for free.")
+		if search == null:
+			seat_info.clear()
+			var me := {"name": Profile.display_name(), "level": Profile.data["level"], "avatar": Profile.data["avatar"], "color": SEAT_COLORS[0],
+				"frame": Profile.data["frame"], "country": Profile.data["country"]}
+			search = VersusUI.new(title.text, [me], ar, Profile.ARENAS[ar]["fee"], "", float(info["starts_in"]), false, _leave_online)
+			lobby_panel.add_child(search)
+		search.search_for(float(info["starts_in"]))
 	elif info["lan"]:
 		title.text = "Same Wi-Fi"
 		lobby_title.text = "WI-FI CODE"
@@ -1415,6 +1467,9 @@ func _on_lobby(info: Dictionary) -> void:
 			notes.append("Friends open \"Same Wi-Fi\" and tap your game, or type this code.")
 	else:
 		notes.append("Share the room code with your friends.")
+		if host and challenge != "":
+			_invite(challenge, info["code"])
+			challenge = ""
 	if not host and not info["public"]:
 		notes.append("Waiting for the host to start...")
 	lobby_list.text = "\n".join(notes)
@@ -1430,6 +1485,13 @@ func _on_lobby(info: Dictionary) -> void:
 	add_bot_btn.disabled = players.size() >= 4
 	start_btn.visible = host
 	start_btn.disabled = players.size() < 2
+
+
+## Puts an invitation to this room into a friend's inbox.
+func _invite(friend: String, room: String) -> void:
+	var res := await Net.account("invite", [friend, room])
+	if lobby_panel.visible and lobby_code.get_node("Text").text == room:
+		lobby_list.text += "\n" + (str(res["error"]) if res.has("error") else "Your friend sees the invitation in their inbox.")
 
 
 ## One seat in the lobby: a player card, or an empty seat that is waiting.
@@ -1485,9 +1547,14 @@ func _show_game_over() -> void:
 	var earned := {}
 	if state.seats.has(me):
 		earned = Profile.record_game(state.rank[me], int(seat_captures.get(me, 0)), game_mode, game_arena)
+	var won := state.seats.has(me) and state.rank[me] == 1
+	var ended := state
+	chat_menu.visible = false
+	await _win_band(won, me)
+	if state != ended:
+		return  # left meanwhile
 	bottom_bar.visible = false
 	top_bar.visible = false
-	chat_menu.visible = false
 	_close_pause()
 	for ch in over_panel.get_children():
 		ch.queue_free()
@@ -1495,11 +1562,153 @@ func _show_game_over() -> void:
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 10 if wide else 22)
-	over_panel.add_child(v)
-	var won := state.seats.has(me) and state.rank[me] == 1
-	Sfx.play("win" if won else "lose")
+	v.add_theme_constant_override("separation", 10 if wide else 26)
+	UIKit.fit_holder(over_panel).add_child(v)
 	v.add_child(UIKit.plaque("You won!" if won else "Results", Vector2(430, 100) if wide else Vector2(540, 128), 40 if wide else 50, true))
+	var new_chest: int = int(Profile.data["chests"].back()["type"]) if game_mode == "arena" and Profile.data["chests"].size() > chests_before else -1
+	if state.seats.size() == 2 and state.seats.has(me):
+		_duel_results(v, me, won, earned, new_chest)
+	else:
+		_table_results(v, order, me, earned)
+	var btns := HBoxContainer.new()
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	btns.add_theme_constant_override("separation", 20)
+	v.add_child(btns)
+	var bs := Vector2(300, 84) if wide else Vector2(320, 100)
+	if game_mode != "friends":
+		var again := UIKit.pill_button("Play again", "green", "", bs, 34)
+		again.pressed.connect(_play_again)
+		btns.add_child(again)
+	var to_home := UIKit.pill_button("Home", "maroon", "home", bs, 34)
+	to_home.pressed.connect(_leave_online)
+	btns.add_child(to_home)
+	over_panel.move_to_front()  # over chat bubbles that are still showing
+	over_panel.visible = true
+	if new_chest >= 0:
+		await get_tree().create_timer(2.4).timeout
+		if over_panel.visible and state == ended:
+			await _chest_popup(new_chest)
+	if not earned.is_empty() and not earned["levels"].is_empty():
+		await get_tree().create_timer(1.6 if new_chest < 0 else 0.3).timeout
+		if over_panel.visible and state == ended:
+			_level_up_popup(earned)
+
+
+## The moment the match ends: a band across the table, with gold paper for the winner.
+func _win_band(won: bool, me: int) -> void:
+	Sfx.play("win" if won else "lose")
+	var winner := state.rank.find(1)
+	var root := ColorRect.new()
+	root.color = Color(0, 0, 0, 0.45)
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_root.add_child(root)
+	var here := state.seats.has(me) and _is_mine(me) and (online or not bot_seats.is_empty())
+	var band := UIKit.centred(UIKit.title("YOU WIN!" if won and here else "YOU LOSE" if here else "%s WINS!" % seat_names[winner].to_upper() if winner >= 0 else "GAME OVER", 96 if won or not here else 76))
+	band.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	band.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	band.anchor_left = 0.0
+	band.anchor_right = 1.0
+	band.offset_left = -8
+	band.offset_right = 8
+	band.offset_top = -100
+	band.offset_bottom = 100
+	band.add_theme_stylebox_override("normal", UIKit.box(Color("#8a1420") if won or not here else Color("#2a2a34"), 0, UIKit.GOLD if won or not here else Color("#8a8a96"), 6))
+	root.add_child(band)
+	band.pivot_offset = Vector2(root.size.x / 2 + 8, 100)
+	band.scale = Vector2(1.0, 0.0)
+	band.create_tween().tween_property(band, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if won or not here:
+		UIKit.confetti(root)
+	await get_tree().create_timer(2.2).timeout
+	root.queue_free()
+
+
+## Two players: the winner with a crown beside the other, what you earned, and "add friend".
+func _duel_results(v: VBoxContainer, me: int, won: bool, earned: Dictionary, new_chest: int) -> void:
+	var foe: int = state.seats[0] if state.seats[1] == me else state.seats[1]
+	var side := 170.0 if UIKit.wide else 250.0
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 40 if UIKit.wide else 10)
+	v.add_child(row)
+	var people := {}
+	for s: int in [me, foe]:
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 6)
+		row.add_child(col)
+		var first: bool = state.rank[s] == 1
+		var tag := UIKit.tag("★ Winner ★", UIKit.GOLD)
+		tag.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		tag.modulate.a = 1.0 if first else 0.0
+		col.add_child(tag)
+		var gap := Control.new()
+		gap.custom_minimum_size.y = side * 0.2
+		col.add_child(gap)
+		var p := _person(s)
+		people[s] = p
+		var f := VersusUI.fighter(p, side, "%d of %d pawns home" % [state.pawns[s].count(BoardPath.LAST), GameRules.PAWNS_PER_PLAYER])
+		col.add_child(f)
+		var face: Control = f.get_node("Face")
+		if first:
+			var glow := Drawn.rays(side * 1.7)
+			glow.show_behind_parent = true
+			glow.position = -Vector2.ONE * side * 0.35
+			face.add_child(glow)
+			var crown := UIKit.icon("res://art/ui/crown.png", side * 0.42)
+			crown.position = Vector2(side * 0.29, -side * 0.25)
+			crown.size = crown.custom_minimum_size
+			face.add_child(crown)
+		else:
+			face.modulate = Color(0.72, 0.72, 0.72)
+		UIKit.pop_in(col, 0.3)
+	var vs := UIKit.icon("res://art/ui/vs.png", 120)
+	vs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(vs)
+	row.move_child(vs, 1)
+	if people[foe]["code"] != "" and not Profile.data["friends"].has(people[foe]["code"]):
+		var add := UIKit.pill_button("Add friend", "orange", "people", Vector2(maxf(side, 210), 64), 24)
+		add.pressed.connect(func() -> void:
+			add.disabled = true
+			var res := await Net.account("friend_add", people[foe]["code"])
+			(add.find_child("Text", true, false) as Label).text = "Sent" if res.has("ok") else "Not now")
+		row.get_child(2).add_child(add)
+		var same := Control.new()  # keeps both portraits at one height
+		same.custom_minimum_size.y = 64
+		row.get_child(0).add_child(same)
+	if earned.is_empty():
+		return
+	var cards: Array[Control] = []
+	var rewards: Array[Dictionary] = [{"xp": earned["xp"]}]
+	if earned["coins"] > 0:
+		rewards.push_front({"coins": earned["coins"]})
+	if earned["pass"] > 0 and Profile.data["pass_points"] > pass_before:
+		rewards.append({"points": earned["pass"]})
+	if new_chest >= 0:
+		rewards.append({"chest": new_chest})
+	for i in rewards.size():
+		var c := UIKit.reward_card(rewards[i], Vector2(120, 136) if UIKit.wide else Vector2(154, 174))
+		c.modulate.a = 0.0
+		var tw := c.create_tween()
+		tw.tween_interval(0.4 + 0.2 * i)
+		tw.tween_callback(UIKit.pop_in.bind(c, 0.3))
+		cards.append(c)
+	v.add_child(UIKit.card_rows(cards, 4, 12))
+	if won and game_mode == "arena" and new_chest < 0 and chests_before >= Profile.CHEST_SLOTS:
+		v.add_child(UIKit.centred(UIKit.label("No chest: your chest places are full. Open one first!", 22, UIKit.GOLD, 5)))
+	var xp_row := _earnings_row(earned)
+	xp_row.custom_minimum_size.x = UIKit.fit(684)
+	xp_row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(xp_row)
+	if won and game_mode == "arena":
+		var ad := UIKit.pill_button("2x coins for a video", "orange", "coins", Vector2(420, 84), 28)
+		ad.modulate = Color(0.75, 0.75, 0.75)
+		ad.pressed.connect(func() -> void: (ad.find_child("Text", true, false) as Label).text = "Opens on Google Play")
+		v.add_child(ad)
+
+
+## Three or four players: the podium and a table.
+func _table_results(v: VBoxContainer, order: Array, me: int, earned: Dictionary) -> void:
+	var wide := UIKit.wide
 	var body := BoxContainer.new()  # wide: podium beside the table; portrait: above it
 	body.vertical = not wide
 	body.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1521,24 +1730,46 @@ func _show_game_over() -> void:
 		tw.tween_callback(UIKit.pop_in.bind(row, 0.25))
 	if not earned.is_empty():
 		table.add_child(_earnings_row(earned))
-	var btns := HBoxContainer.new()
-	btns.alignment = BoxContainer.ALIGNMENT_CENTER
-	btns.add_theme_constant_override("separation", 20)
-	v.add_child(btns)
-	var bs := Vector2(300, 84) if wide else Vector2(320, 100)
-	if game_mode != "friends":
-		var again := UIKit.pill_button("Play again", "green", "", bs, 34)
-		again.pressed.connect(_play_again)
-		btns.add_child(again)
-	var to_home := UIKit.pill_button("Home", "maroon", "home", bs, 34)
-	to_home.pressed.connect(_leave_online)
-	btns.add_child(to_home)
-	over_panel.move_to_front()  # over chat bubbles that are still showing
-	over_panel.visible = true
-	if not earned.is_empty() and not earned["levels"].is_empty():
-		await get_tree().create_timer(1.6).timeout
-		if over_panel.visible:
-			_level_up_popup(earned)
+
+
+## The chest you won, and when it opens.
+func _chest_popup(type: int) -> void:
+	Sfx.play("levelup")
+	var v := _popup("Victory Chest")
+	var pic := UIKit.icon("chest_%d" % type, 260)
+	pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	v.add_child(pic)
+	v.add_child(UIKit.title(Profile.CHESTS[type]["name"], 36))
+	v.add_child(UIKit.centred(UIKit.label("Opens in %d h. You find it under Chests on the home page." % Profile.CHESTS[type]["hours"], 22, UIKit.CREAM, 4), true))
+	var ok := UIKit.pill_button("Great!", "green", "", Vector2(280, 84), 32)
+	v.add_child(ok)
+	ok.grab_focus()
+	await ok.pressed
+	_popup_dim(v).queue_free()
+
+
+## A panel in the middle of the match screen; returns its column.
+func _popup(title: String) -> VBoxContainer:
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	(over_panel if over_panel.visible else ui_root).add_child(dim)  # goes away together with the results
+	var p := UIKit.panel(Vector4(40, 32, 40, 42))
+	p.set_anchors_preset(Control.PRESET_CENTER)
+	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	p.grow_vertical = Control.GROW_DIRECTION_BOTH
+	p.custom_minimum_size.x = UIKit.fit(560)
+	UIKit.fit_holder(dim).add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	p.add_child(v)
+	v.add_child(UIKit.title_plaque(title, 380, 36))
+	UIKit.pop_in(p)
+	return v
+
+
+func _popup_dim(v: VBoxContainer) -> Control:
+	return v.get_parent().get_parent().get_parent()  # panel, fitting layer, dim
 
 
 func _play_again() -> void:
@@ -1643,8 +1874,8 @@ func _earnings_row(e: Dictionary) -> Control:
 	var coins := UIKit.label("+0", 30, UIKit.GOLD, 6)
 	coins.custom_minimum_size.x = 120
 	h.add_child(coins)
-	coin_icon.visible = game_mode == "arena"
-	coins.visible = game_mode == "arena"
+	coin_icon.visible = game_mode == "arena" and state.seats.size() > 2  # two players: on its own card
+	coins.visible = coin_icon.visible
 	var tw := coins.create_tween()
 	tw.tween_method(func(x: float) -> void: coins.text = "+" + UIKit.format_coins(roundi(x)), 0.0, float(e["coins"]), 1.0)
 	h.add_child(UIKit.level_badge(e["level_before"], 60))
@@ -1668,13 +1899,13 @@ func _level_up_popup(e: Dictionary) -> void:
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.6)
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ui_root.add_child(dim)
+	over_panel.add_child(dim)
 	var p := UIKit.panel(Vector4(44, 34, 44, 44))
 	p.set_anchors_preset(Control.PRESET_CENTER)
 	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	p.grow_vertical = Control.GROW_DIRECTION_BOTH
 	p.custom_minimum_size.x = 520
-	dim.add_child(p)
+	UIKit.fit_holder(dim).add_child(p)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	p.add_child(v)
@@ -1710,17 +1941,17 @@ func _rebuild_cards() -> void:
 	if state == null:
 		return
 	for s: int in state.seats:
-		corners[_side(s)].add_child(_player_card(s))
+		corners[_corner(s)].add_child(_player_card(s))
 	var l: Label = pot_plaque.get_node("Text")
 	var pot: int = Profile.prize(game_arena, 1) if game_mode == "arena" else 0
 	l.text = UIKit.format_coins(pot) if pot > 0 else _mode_title()
 	l.add_theme_font_size_override("font_size", 38 if pot > 0 else 27)
 	l.offset_left = 44 if pot > 0 else 0
 	if pot > 0 and not pot_plaque.has_node("Coin"):
-		var coin := UIKit.icon("coin", 46)
+		var coin := UIKit.icon("coin_pile", 84)
 		coin.name = "Coin"
-		coin.position = Vector2(62, 13)
-		coin.size = Vector2(46, 46)
+		coin.position = Vector2(30, -8)
+		coin.size = Vector2(84, 84)
 		pot_plaque.add_child(coin)
 	if pot_plaque.has_node("Coin"):
 		pot_plaque.get_node("Coin").visible = pot > 0
@@ -1773,7 +2004,7 @@ func _player_card(s: int) -> Control:
 	row.add_theme_constant_override("separation", 3)
 	pad.add_child(row)
 
-	var av := UIKit.avatar(seat_avatar.get(s, s), 112, SEAT_COLORS[s].darkened(0.35), "ring_ornate")
+	var av := Drawn.portrait(seat_avatar.get(s, s), _person(s)["frame"], 112, SEAT_COLORS[s].darkened(0.35))
 	av.position = Vector2(4, 8)
 	av.size = Vector2(112, 112)
 	root.add_child(av)
@@ -1836,9 +2067,10 @@ func _rebuild_chips() -> void:
 		ch.queue_free()
 	if state == null:
 		return
+	var side := 64.0 if UIKit.wide else clampf(240.0 / maxi(1, state.rolls.size()) - 6.0, 40.0, 64.0)
 	for i in state.rolls.size():
 		var sel := i == selected_roll
-		var b := UIKit.button(str(state.rolls[i]), "green" if sel else "gold", Vector2(64, 64), 32)
+		var b := UIKit.button(str(state.rolls[i]), "green" if sel else "gold", Vector2(side, 64), 32)
 		b.tooltip_text = "Move %d" % state.rolls[i]
 		b.disabled = state.phase != GameState.Phase.MOVE or not _my_turn()
 		b.pressed.connect(_on_chip.bind(i))
@@ -1897,7 +2129,7 @@ func start_lucky_throw(result: Dictionary) -> void:
 	board_node.get_parent().visible = false
 	timer_bar.visible = false
 	chips_box.visible = false
-	hint_label.text = "Your Lucky Throw! Ashta (all down) wins 500 coins"
+	hint_label.text = "Ashta (all down) wins %d coins. 2 up wins nothing." % Profile.LUCKY_COINS[8]
 	_set_throw_enabled(true)
 
 
@@ -1908,7 +2140,7 @@ func _lucky_go() -> void:
 	await _animate_cowries(0, ups)
 	var got: int = lucky_result["got"]
 	var what: String = {8: "ASHTA!", 4: "CHAMMA!"}.get(value, "%d up" % value)
-	await _show_banner("%s  +%d coins" % [what, got], Color("#ffd35c"), 1.4)
+	await _show_banner("%s  +%d coins" % [what, got] if got > 0 else "%s: no luck" % what, Color("#ffd35c"), 1.4)
 	bottom_bar.visible = false
 	timer_bar.visible = true
 	chips_box.visible = true
@@ -1918,6 +2150,8 @@ func _lucky_go() -> void:
 	_show_menu()
 	if got > 0:
 		home.coin_burst(home._lucky_tile["button"], got)
+	elif Profile.lucky_again_ready(Profile.now()):
+		home.open_lucky_again()
 
 
 func _on_dialog_closed() -> void:
@@ -1950,7 +2184,54 @@ func apply_graphics() -> void:
 func _toggle_chat() -> void:
 	chat_menu.visible = not chat_menu.visible and state != null
 	if chat_menu.visible:
+		_fill_chat()
 		UIKit.pop_in(chat_menu)
+
+
+func _fill_chat() -> void:
+	for ch in chat_menu.get_children():
+		chat_menu.remove_child(ch)
+		ch.queue_free()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	chat_menu.add_child(v)
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	v.add_child(tabs)
+	for e in [["chat", "Chat"], ["emoji", "Emoji"]]:
+		var t := UIKit.button(e[1], "gold" if chat_tab == e[0] else "wood", Vector2(196, 60), 24)
+		t.pressed.connect(func() -> void:
+			chat_tab = e[0]
+			_fill_chat())
+		tabs.add_child(t)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(400, 330)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	var g := GridContainer.new()
+	g.columns = 2 if chat_tab == "chat" else 4
+	g.add_theme_constant_override("h_separation", 8)
+	g.add_theme_constant_override("v_separation", 8)
+	scroll.add_child(g)
+	if chat_tab == "chat":
+		for i in CHAT_LINES.size():
+			var b := UIKit.button(CHAT_LINES[i], "wood", Vector2(190, 60), 20)
+			b.pressed.connect(_send_chat.bind(i))
+			g.add_child(b)
+	else:
+		for i in Drawn.EMOJIS.size():
+			var b := Button.new()
+			b.flat = true
+			b.custom_minimum_size = Vector2(92, 92)
+			b.tooltip_text = Drawn.EMOJIS[i]
+			var pic := Drawn.emoji(i, 80)
+			pic.position = Vector2(6, 6)
+			b.add_child(pic)
+			UIKit.press_bounce(b)
+			b.pressed.connect(_send_chat.bind(CHAT_LINES.size() + i))
+			g.add_child(b)
+	home._let_scroll(g)
+	_layout_match.call_deferred()
 
 
 func _send_chat(i: int) -> void:
@@ -1964,9 +2245,17 @@ func _send_chat(i: int) -> void:
 		_show_chat(0 if not bot_seats.is_empty() else state.current, i)
 
 
-## Speech bubble under a player's card for a moment.
+## Speech bubble under a player's card for a moment: a phrase or, after the phrases, an emoji.
 func _show_chat(seat: int, i: int) -> void:
-	if state == null or not player_cards.has(seat) or i < 0 or i >= CHAT_LINES.size():
+	if i >= 0 and i < CHAT_LINES.size():
+		_bubble(seat, UIKit.label(CHAT_LINES[i], 22, UIKit.DARK, 0))
+	elif i >= CHAT_LINES.size() and i < CHAT_LINES.size() + Drawn.EMOJIS.size():
+		_bubble(seat, Drawn.emoji(i - CHAT_LINES.size(), 96))
+
+
+func _bubble(seat: int, content: Control) -> void:
+	if state == null or not player_cards.has(seat):
+		content.free()
 		return
 	var card: Control = player_cards[seat]["panel"]
 	var bubble := PanelContainer.new()
@@ -1980,12 +2269,16 @@ func _show_chat(seat: int, i: int) -> void:
 	sb.shadow_color = Color(0, 0, 0, 0.35)
 	sb.shadow_size = 4
 	bubble.add_theme_stylebox_override("panel", sb)
-	var l := UIKit.label(CHAT_LINES[i], 22, UIKit.DARK, 0)
-	bubble.add_child(l)
+	bubble.add_child(content)
 	bubble.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var old := ui_root.get_node_or_null("Bubble%d" % seat)
+	if old:  # a player says one thing at a time
+		ui_root.remove_child(old)
+		old.queue_free()
+	bubble.name = "Bubble%d" % seat
 	ui_root.add_child(bubble)
 	var r := card.get_global_rect()
-	bubble.position = Vector2(r.position.x + 60, r.end.y + 8 if r.position.y < ui_root.size.y / 2 else r.position.y - 58)
+	bubble.position = Vector2(r.position.x + 60, r.end.y + 8 if r.position.y < ui_root.size.y / 2 else r.position.y - 20 - bubble.get_combined_minimum_size().y)
 	UIKit.pop_in(bubble)
 	var tw := bubble.create_tween()
 	tw.tween_interval(2.2)
@@ -1998,21 +2291,8 @@ func _open_pause() -> void:
 		return
 	chat_menu.visible = false
 	paused = not online  # online games keep running on the server
-	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.55)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	ui_root.add_child(dim)
-	pause_panel = dim
-	var p := UIKit.panel(Vector4(40, 32, 40, 42))
-	p.set_anchors_preset(Control.PRESET_CENTER)
-	p.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	p.grow_vertical = Control.GROW_DIRECTION_BOTH
-	p.custom_minimum_size.x = 460
-	dim.add_child(p)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	p.add_child(v)
-	v.add_child(UIKit.title_plaque("Paused" if paused else "Menu", 380, 36))
+	var v := _popup("Paused" if paused else "Menu")
+	pause_panel = _popup_dim(v)
 	if online:
 		var n := UIKit.label("Online games keep going while this menu is open.", 17, UIKit.MUTED, 3)
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -2021,6 +2301,9 @@ func _open_pause() -> void:
 	var resume := UIKit.pill_button("Resume", "green", "", Vector2(400, 84), 32)
 	resume.pressed.connect(_close_pause)
 	v.add_child(resume)
+	var help := UIKit.pill_button("Help and rules", "blue", "", Vector2(400, 84), 28)
+	help.pressed.connect(_open_help)
+	v.add_child(help)
 	var gr := HBoxContainer.new()
 	gr.alignment = BoxContainer.ALIGNMENT_CENTER
 	gr.add_theme_constant_override("separation", 8)
@@ -2043,7 +2326,22 @@ func _open_pause() -> void:
 		_close_pause()
 		_leave_online())
 	v.add_child(leave)
-	UIKit.pop_in(p)
+
+
+## The rules and the throws, over the match menu.
+func _open_help() -> void:
+	var v := _popup("Help")
+	var dim := _popup_dim(v)
+	(v.get_parent() as Control).custom_minimum_size.x = UIKit.fit(680)
+	for t: String in HomeUI.rules() + ["1, 2 or 3 shells up: move 1, 2 or 3. Chamma (all up): %d. Ashta (all down): %d. Both give another throw." % [GameRules.throw_value(4), GameRules.throw_value(0)]]:
+		v.add_child(UIKit.centred(UIKit.label(t, 21, UIKit.CREAM, 4), true))
+	var ok := UIKit.pill_button("Back", "green", "", Vector2(280, 84), 30)
+	ok.pressed.connect(dim.queue_free)
+	v.add_child(ok)
+	ok.grab_focus()
+	pause_panel.tree_exiting.connect(func() -> void:
+		if is_instance_valid(dim):
+			dim.queue_free())
 
 
 func _close_pause() -> void:

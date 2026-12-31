@@ -56,7 +56,7 @@ func _initialize() -> void:
 		await main._animate_cowries(seat, 2)
 		where.append(main.cam.unproject_position(main.cowries[0].position).y / main.get_viewport().get_visible_rect().size.y)
 		await _shot("x_throw_seat%d" % seat)
-	if not UIKit.wide:
+	if not load("res://scripts/ui/ui_kit.gd").wide:
 		bought = bought and where[0] > 0.6 and where[1] < 0.4 and where[2] < 0.4
 		print("THROW PLACES ", where)
 	print("EXTRAS ", "ok" if lucky_ok and bought else "FAIL lucky=%s bought=%s" % [lucky_ok, bought])

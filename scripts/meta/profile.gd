@@ -34,7 +34,60 @@ const TASKS: Array[Dictionary] = [
 	{"id": "win", "text": "Win 1 game", "key": "task_wins", "goal": 1, "coins": 100},
 	{"id": "cut", "text": "Capture 3 pawns", "key": "task_captures", "goal": 3, "coins": 50},
 ]
-const LUCKY_COINS := {1: 25, 2: 50, 3: 100, 4: 200, 8: 500}  # by throw value
+const LUCKY_COINS := {1: 25, 2: 0, 3: 100, 4: 200, 8: 500}  # by throw value; 2 up is a miss
+const LUCKY_AGAIN_GEMS := 5  # one more throw after a miss
+const START_GEMS := 20
+const DAILY_GEMS: Array[int] = [0, 0, 5, 0, 0, 0, 20]
+
+## Chests: won in arenas, never sold. coins / gems = least and most; item = chance of an item for coins.
+const CHEST_SLOTS := 4
+const CHESTS: Array[Dictionary] = [
+	{"name": "Wooden Chest", "hours": 1, "coins": [50, 120], "gems": [0, 2], "item": 0.05},
+	{"name": "Silver Chest", "hours": 3, "coins": [150, 400], "gems": [1, 4], "item": 0.10},
+	{"name": "Golden Chest", "hours": 8, "coins": [500, 1500], "gems": [3, 8], "item": 0.15},
+]
+const ARENA_CHEST: Array[int] = [0, 0, 1, 1, 2]
+const CHEST_GEMS_PER_HOUR := 2  # opens it early
+
+## Season pass: the same for everyone, a new one every PASS_DAYS. Rewards per step.
+const PASS_DAYS := 30
+const PASS_STEP := 100
+const PASS_WIN := 30
+const PASS_LOSS := 15
+const PASS_TASK := 20
+const PASS_DAILY := 10
+const PASS_FREE: Array[Dictionary] = [
+	{"coins": 100}, {"gems": 2}, {"coins": 150}, {"coins": 200}, {"gems": 5}, {"coins": 250}, {"gems": 3}, {"coins": 300},
+	{"coins": 350}, {"gems": 10}, {"coins": 400}, {"gems": 5}, {"coins": 500}, {"coins": 600}, {"gems": 20},
+]
+const PASS_PAID: Array[Dictionary] = [
+	{"coins": 500}, {"gems": 10}, {"coins": 600}, {"gems": 15}, {"item": "cowrie_lotus"}, {"coins": 800}, {"gems": 20}, {"coins": 1000},
+	{"gems": 25}, {"item": "cloth_mughal"}, {"coins": 1500}, {"gems": 30}, {"coins": 2000}, {"gems": 50}, {"item": "pawn_lapis"},
+]
+const PASS_ITEM_COINS := 1000  # instead of an item that is already owned
+const PASS_INR := 149
+
+## Weekly world ranking prizes: up to this place, coins, gems. A week starts on Monday (India).
+const WEEK_PRIZES: Array[Dictionary] = [
+	{"to": 1, "coins": 2000, "gems": 50}, {"to": 2, "coins": 1000, "gems": 30},
+	{"to": 10, "coins": 500, "gems": 15}, {"to": 50, "coins": 200, "gems": 5},
+]
+
+const FRIENDS_MAX := 50
+const FRIEND_GIFT := 20
+const FRIEND_GIFTS_A_DAY := 10
+const REFER_COINS := 200
+const REFER_GEMS := 10
+
+## Portrait frames by level (drawn by FrameRing) and the level that opens each portrait.
+const FRAMES: Array[Dictionary] = [
+	{"name": "Brass", "level": 1}, {"name": "Ruby", "level": 1}, {"name": "Leaf", "level": 2}, {"name": "Sky", "level": 3},
+	{"name": "Beads", "level": 4}, {"name": "Marigold", "level": 5}, {"name": "Silver", "level": 6}, {"name": "Cowrie", "level": 8},
+	{"name": "Lotus", "level": 10}, {"name": "Emerald", "level": 12}, {"name": "Sun", "level": 14}, {"name": "Peacock", "level": 16},
+	{"name": "Temple", "level": 20}, {"name": "Royal", "level": 25}, {"name": "Maharaja", "level": 30},
+]
+const AVATAR_LEVELS: Array[int] = [1, 1, 1, 1, 1, 1, 2, 4, 6, 8, 10, 12]
+const TITLES := {1: "Beginner", 3: "Player", 6: "Skilled", 10: "Expert", 15: "Master", 20: "Grand Master", 30: "Legend"}
 const RESCUE_COINS := 100
 const RESCUE_BELOW := 50
 
@@ -93,10 +146,14 @@ const ITEMS: Array[Dictionary] = [
 ]
 
 ## Decided by the server once linked.
-const SERVER_KEYS: Array[String] = ["coins", "best_coins", "owned", "daily_day", "daily_streak", "gift_at", "lucky_day", "rescue_day", "tasks_day", "tasks_claimed"]
+const SERVER_KEYS: Array[String] = ["coins", "best_coins", "owned", "daily_day", "daily_streak", "gift_at", "lucky_day", "rescue_day", "tasks_day", "tasks_claimed",
+	"gems", "lucky_lost", "chests", "pass_season", "pass_points", "pass_free", "pass_paid", "pass_premium",
+	"week", "week_wins", "last_week", "last_wins", "week_paid", "won_coins", "referred"]
+## Kept by the server for itself: other players' ids and who got what.
+const HIDDEN_KEYS: Array[String] = ["friends", "requests", "gifts", "gift_sent", "gift_day", "gift_count", "refer_paid", "refer_count"]
 ## Decided on the phone (offline games count too); the server keeps a backup. Never rank players by these.
 const PHONE_KEYS: Array[String] = ["name", "avatar", "level", "xp", "games", "wins", "podiums", "captures", "streak", "best_streak", "equipped",
-	"task_day", "task_games", "task_wins", "task_captures"]
+	"task_day", "task_games", "task_wins", "task_captures", "frame", "country"]
 const DAY_BIAS := 330 * 60  # the day changes at midnight in India for everyone: phones and server must agree
 
 const RARITIES: Array[String] = ["Common", "Rare", "Epic", "Legendary"]
@@ -105,6 +162,16 @@ const RARITIES: Array[String] = ["Common", "Rare", "Epic", "Legendary"]
 const COIN_PACKS: Array[Dictionary] = [
 	{"coins": 1000, "inr": 29}, {"coins": 3000, "inr": 79}, {"coins": 6000, "inr": 149},
 	{"coins": 13000, "inr": 299}, {"coins": 32000, "inr": 699}, {"coins": 75000, "inr": 1499},
+]
+
+const GEM_PACKS: Array[Dictionary] = [
+	{"gems": 80, "inr": 49}, {"gems": 180, "inr": 99}, {"gems": 400, "inr": 199},
+]
+## Special offers for money, one each week in turn.
+const OFFERS: Array[Dictionary] = [
+	{"name": "Village Bundle", "inr": 99, "rewards": [{"coins": 5000}, {"gems": 60}]},
+	{"name": "Temple Bundle", "inr": 199, "rewards": [{"coins": 10000}, {"gems": 100}, {"item": "cowrie_lapis"}]},
+	{"name": "Royal Bundle", "inr": 299, "rewards": [{"coins": 15000}, {"gems": 150}, {"item": "cloth_royal"}]},
 ]
 
 var data := {}
@@ -132,6 +199,11 @@ static func defaults() -> Dictionary:
 		"tasks_day": -1, "tasks_claimed": [],  # paid on this day
 		"task_day": -1, "task_games": 0, "task_wins": 0, "task_captures": 0,  # progress on this day
 		"arena": 0, "online_wins": 0,
+		"gems": START_GEMS, "lucky_lost": false, "chests": [],  # chests: {type, at = when it can be opened}
+		"pass_season": -1, "pass_points": 0, "pass_free": [], "pass_paid": [], "pass_premium": -1,  # paid season
+		"week": -1, "week_wins": 0, "last_week": -1, "last_wins": 0, "week_paid": -1, "won_coins": 0,
+		"frame": 0, "country": "", "referred": "",
+		"friends": [], "requests": [], "gifts": [], "gift_sent": {}, "gift_day": -1, "gift_count": 0, "refer_paid": false, "refer_count": 0,
 		"account": "", "google": false,  # which server account this progress belongs to; signed in with Google?
 		"token": "", "linked": false,  # the secret that opens this account; has the server answered yet?
 		"settings": {"graphics": "auto", "sound": true, "music": true, "vibration": true},
@@ -142,6 +214,9 @@ func load_profile() -> void:
 	var cf := ConfigFile.new()
 	var saved: Variant = cf.get_value("profile", "data", {}) if cf.load(SAVE_PATH) == OK else {}
 	data = merged(saved if saved is Dictionary else {})
+	var region := OS.get_locale().get_slice("_", 1).left(2)
+	if data["country"] == "" and region.length() == 2 and region.to_upper() == region:
+		data["country"] = region
 
 
 ## Defaults overlaid with saved values of the right type. (JSON has no whole numbers, so floats are
@@ -194,7 +269,7 @@ func server_part() -> Dictionary:
 
 ## Server: what is stored in the database.
 func cloud_data() -> Dictionary:
-	return _part(SERVER_KEYS + PHONE_KEYS)
+	return _part(SERVER_KEYS + PHONE_KEYS + HIDDEN_KEYS)
 
 
 ## Server: takes over what the phone decides. The phone can send anything, so check every value.
@@ -204,6 +279,11 @@ func accept_backup(b: Dictionary) -> void:
 			data[k] = clampi(b[k], 0, 1_000_000_000)
 	data["avatar"] = mini(data["avatar"], AVATARS - 1)
 	data["level"] = clampi(data["level"], 1, 999)
+	if data["frame"] >= FRAMES.size() or data["level"] < FRAMES[data["frame"]]["level"]:
+		data["frame"] = 0
+	var c: Variant = b.get("country")
+	if c is String and (c == "" or (c.length() == 2 and c.to_upper() == c and c.is_valid_identifier())):
+		data["country"] = c
 	if b.get("name") is String:
 		data["name"] = b["name"].strip_edges().left(16)
 	if b.get("equipped") is Dictionary:
@@ -243,19 +323,34 @@ func token() -> String:
 
 ## Everything that gives or spends coins outside a game. Runs on the server for linked players, else here.
 func act(op: String, arg: Variant, t: float) -> Dictionary:
+	roll(t)
 	match op:
 		"daily":
-			return {"got": claim_daily(t)}
+			var gems: int = DAILY_GEMS[daily_status(t)["day"]]
+			var coins := claim_daily(t)
+			return {"got": coins, "gems": gems if coins > 0 else 0}
 		"gift":
 			var got := claim_gift(t)
 			return {"got": got} if got > 0 else {"got": claim_rescue(t), "rescue": true}
-		"lucky":
+		"lucky", "lucky_again":
+			if op == "lucky_again":
+				if not lucky_again_ready(t) or not spend_gems(LUCKY_AGAIN_GEMS):
+					return {"error": "You can't throw again now"}
+				data["lucky_day"] = -1
+			elif not lucky_ready(t):
+				return {"got": 0}
 			var ups := 0
 			for i in GameRules.COWRIES:
 				ups += randi() % 2
 			return {"ups": ups, "got": claim_lucky(8 if ups == 0 else ups, t)}
 		"task":
 			return {"got": claim_task(arg, t) if arg is String else 0}
+		"chest_open":
+			return open_chest(arg, t) if arg is int else {}
+		"chest_skip":
+			return skip_chest(arg, t) if arg is int else {}
+		"pass":
+			return claim_pass(arg[0], arg[1], t) if arg is Array and arg.size() == 2 and arg[0] is int and arg[1] is bool else {}
 		"buy":
 			return {"got": 1 if arg is String and buy(arg) else 0}
 	return {"error": "Please update the game"}
@@ -294,6 +389,11 @@ static func unlocks_at(level: int) -> Array[String]:
 	for it: Dictionary in ITEMS:
 		if it["level"] == level and it["price"] > 0:
 			out.append("%s %s" % [it["name"], {"pawn": "pawns", "cowrie": "cowries", "cloth": "map"}[it["kind"]]])
+	for f: Dictionary in FRAMES:
+		if f["level"] == level and level > 1:
+			out.append(f["name"] + " frame")
+	if level > 1 and AVATAR_LEVELS.has(level):
+		out.append("New avatar")
 	return out
 
 
@@ -348,7 +448,8 @@ func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictiona
 	var unlocks: Array[String] = []
 	for l in levels:
 		unlocks.append_array(unlocks_at(l))
-	return {"coins": coins, "xp": xp, "levels": levels, "unlocks": unlocks,
+	return {"pass": (PASS_WIN if rank == 1 else PASS_LOSS) if mode == "arena" else 0,
+		"coins": coins, "xp": xp, "levels": levels, "unlocks": unlocks,
 		"level_before": level_before, "xp_before": xp_before}
 
 
@@ -380,6 +481,8 @@ func claim_daily(t: float) -> int:
 	var today := day_of(t)
 	data["daily_streak"] = data["daily_streak"] + 1 if data["daily_day"] == today - 1 else 1
 	data["daily_day"] = today
+	data["gems"] += DAILY_GEMS[st["day"]]
+	pass_add(PASS_DAILY, t)
 	add_coins(st["coins"])
 	return st["coins"]
 
@@ -404,6 +507,7 @@ func claim_task(id: String, t: float) -> int:
 				data["tasks_day"] = day_of(t)
 				data["tasks_claimed"] = []
 			data["tasks_claimed"].append(id)
+			pass_add(PASS_TASK, t)
 			add_coins(task["coins"])
 			return task["coins"]
 	return 0
@@ -431,8 +535,13 @@ func claim_lucky(value: int, t: float) -> int:
 		return 0
 	data["lucky_day"] = day_of(t)
 	var c: int = LUCKY_COINS.get(value, 0)
+	data["lucky_lost"] = c == 0
 	add_coins(c)
 	return c
+
+
+func lucky_again_ready(t: float) -> bool:
+	return data["lucky_lost"] and data["lucky_day"] == day_of(t)
 
 
 ## Out of coins and nothing else to claim: a small daily top-up so the player can keep playing.
@@ -446,6 +555,151 @@ func claim_rescue(t: float) -> int:
 	data["rescue_day"] = day_of(t)
 	add_coins(RESCUE_COINS)
 	return RESCUE_COINS
+
+
+func spend_gems(n: int) -> bool:
+	if data["gems"] < n:
+		return false
+	data["gems"] -= n
+	return true
+
+
+# ---------------------------------------------------------------- seasons, weeks, arena rewards
+
+static func season_of(t: float) -> int:
+	return floori(day_of(t) / float(PASS_DAYS))
+
+
+static func week_of(t: float) -> int:
+	return floori((day_of(t) + 3) / 7.0)  # day 0 was a Thursday
+
+
+static func season_seconds_left(t: float) -> int:
+	return ceili((season_of(t) + 1) * PASS_DAYS * 86400.0 - DAY_BIAS - t)
+
+
+static func week_seconds_left(t: float) -> int:
+	return ceili(((week_of(t) + 1) * 7 - 3) * 86400.0 - DAY_BIAS - t)
+
+
+static func offer(t: float) -> Dictionary:
+	return OFFERS[week_of(t) % OFFERS.size()]
+
+
+## Starts a new season or week when it is time. Call before reading or changing their values.
+func roll(t: float) -> void:
+	if data["pass_season"] != season_of(t):
+		data["pass_season"] = season_of(t)
+		data["pass_points"] = 0
+		data["pass_free"] = []
+		data["pass_paid"] = []
+	if data["week"] != week_of(t):
+		if data["week_wins"] > 0:  # kept for the prize
+			data["last_week"] = data["week"]
+			data["last_wins"] = data["week_wins"]
+		data["week"] = week_of(t)
+		data["week_wins"] = 0
+
+
+func pass_add(n: int, t: float) -> void:
+	roll(t)
+	data["pass_points"] = mini(data["pass_points"] + n, PASS_STEP * PASS_FREE.size())
+
+
+func pass_premium(t: float) -> bool:
+	return data["pass_premium"] == season_of(t)
+
+
+func pass_ready(step: int, paid: bool, t: float) -> bool:
+	if step < 0 or step >= PASS_FREE.size() or data["pass_season"] != season_of(t):
+		return false
+	return data["pass_points"] >= (step + 1) * PASS_STEP and (not paid or pass_premium(t)) \
+		and not data["pass_paid" if paid else "pass_free"].any(func(x: Variant) -> bool: return int(x) == step)
+
+
+## Takes one pass reward: {coins, gems, item} or {} if it is not open.
+func claim_pass(step: int, paid: bool, t: float) -> Dictionary:
+	if not pass_ready(step, paid, t):
+		return {}
+	data["pass_paid" if paid else "pass_free"].append(step)
+	var r: Dictionary = (PASS_PAID if paid else PASS_FREE)[step]
+	return _give(r.get("coins", 0), r.get("gems", 0), r.get("item", ""))
+
+
+func _give(coins: int, gems: int, id := "") -> Dictionary:
+	if id != "" and owns(id):
+		id = ""
+		coins += PASS_ITEM_COINS
+	if id != "":
+		data["owned"].append(id)
+	data["gems"] += gems
+	add_coins(coins)  # saves
+	return {"coins": coins, "gems": gems, "item": id}
+
+
+## Server: what an arena match against a real player gives besides the prize.
+func arena_rewards(arena: int, rank: int, t: float) -> void:
+	pass_add(PASS_WIN if rank == 1 else PASS_LOSS, t)
+	if rank == 1:
+		data["week_wins"] += 1
+		data["won_coins"] += prize(arena, rank)
+		if data["chests"].size() < CHEST_SLOTS:
+			var type := ARENA_CHEST[arena]
+			data["chests"].append({"type": type, "at": int(t) + CHESTS[type]["hours"] * 3600})
+
+
+func chest_seconds_left(i: int, t: float) -> int:
+	return maxi(0, ceili(data["chests"][i]["at"] - t))
+
+
+static func chest_skip_gems(seconds: int) -> int:
+	return ceili(seconds / 3600.0) * CHEST_GEMS_PER_HOUR
+
+
+## Opens a chest whose time is up: {coins, gems, item, type}, or {}.
+func open_chest(i: int, t: float) -> Dictionary:
+	if i < 0 or i >= data["chests"].size() or chest_seconds_left(i, t) > 0:
+		return {}
+	var type := int(data["chests"][i]["type"])
+	var c: Dictionary = CHESTS[type]
+	data["chests"].remove_at(i)
+	var id := ""
+	if randf() < c["item"]:
+		var fits := ITEMS.filter(func(it: Dictionary) -> bool:
+			return not it.has("inr") and rarity(it) <= type and not owns(it["id"]))
+		if not fits.is_empty():
+			id = fits.pick_random()["id"]
+	var got := _give(randi_range(c["coins"][0], c["coins"][1]), randi_range(c["gems"][0], c["gems"][1]), id)
+	got["type"] = type
+	return got
+
+
+func skip_chest(i: int, t: float) -> Dictionary:
+	if i < 0 or i >= data["chests"].size() or not spend_gems(chest_skip_gems(chest_seconds_left(i, t))):
+		return {}
+	data["chests"][i]["at"] = 0
+	return open_chest(i, t)
+
+
+## Prize for a place in last week's world ranking; {} = none.
+static func week_prize(rank: int) -> Dictionary:
+	for p: Dictionary in WEEK_PRIZES:
+		if rank >= 1 and rank <= p["to"]:
+			return p
+	return {}
+
+
+static func title_of(level: int) -> String:
+	var out := ""
+	for l: int in TITLES:
+		if level >= l:
+			out = TITLES[l]
+	return out
+
+
+## What friends type to find this player: the start of the account id. "" before the first contact.
+func code() -> String:
+	return data["account"].left(8).to_upper()
 
 
 # ---------------------------------------------------------------- collection

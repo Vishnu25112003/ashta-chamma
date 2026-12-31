@@ -53,7 +53,7 @@ func _initialize() -> void:
 				main.start_arena(int(OS.get_environment("ARENA")))
 			else:
 				main._online_go("quick")
-			if not await _wait(func() -> bool: return main.lobby_panel.visible, 10.0):
+			if not await _wait(func() -> bool: return main.lobby_panel.visible or main.state != null, 10.0):
 				return _finish("no quick-match lobby")
 			print("[quick] lobby: ", main.lobby_names)
 			await create_timer(2.0).timeout
