@@ -10,7 +10,7 @@ const TESTS := [
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
-	"test_forced_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data", "test_daily_tasks",
+	"test_hold", "test_nobody_can_move", "test_profile_levels", "test_profile_arena_game", "test_profile_rewards", "test_profile_shop", "test_items", "test_lan_code", "test_account_data", "test_daily_tasks",
 	"test_chests", "test_season_pass", "test_week", "test_lucky_miss", "test_level_looks",
 ]
 
@@ -28,29 +28,35 @@ func test_snapshot_roundtrip() -> bool:
 	return true
 
 
-func test_forced_move() -> bool:
+func test_hold() -> bool:
 	var g := new_game()
-	eq(g.forced_move(), {}, "nothing to move before the throw")
-	g.apply_throw(0)
-	g.apply_throw(1)  # 12 and 1 waiting, all pawns still at the start
-	var a := g.forced_move()
-	eq(a.is_empty(), false, "all pawns together: moves by itself with two throws waiting")
-	g.move(a["pawn"], a["roll_index"])
-	eq(g.forced_move(), {}, "two different pawns could move: a choice")
-	var b := g.forced_move(a["pawn"])
-	eq(b["pawn"], a["pawn"], "the same pawn goes on")
-	g.move(b["pawn"], b["roll_index"])
-	eq([g.pawns[0], g.current], [[13, 0, 0, 0, 0, 0] as Array[int], 1], "both throws spent on one pawn")
-	g = new_game()
-	g.has_captured[0] = true
-	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, 30, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST] as Array[int]
-	g.apply_throw(6)
-	g.apply_throw(2)
-	eq(g.forced_move()["pawn"], 2, "only one pawn left: moves by itself")
-	g = new_game()
-	g.pawns[0][0] = 5
-	g.apply_throw(2)
-	eq(g.forced_move(), {}, "a pawn out and pawns at the start: the player chooses")
+	var c := BoardPath.cell(0, 5)
+	var there := BoardPath.path(1).find(c)
+	g.pawns[0][0] = 2
+	g.pawns[1][0] = there
+	eq(g.can_move(0, 0, 3), true, "one pawn can be cut")
+	g.pawns[1][1] = there
+	eq(g.can_move(0, 0, 3), false, "two pawns hold the square")
+	eq(g.can_move(0, 0, 4), true, "others can pass")
+	eq(g.can_move(1, 2, there), true, "their own third pawn may join")
+	g.pawns[2][0] = BoardPath.path(2).find(BoardPath.cell(0, 6))  # an X square
+	g.pawns[2][1] = g.pawns[2][0]
+	eq(g.can_move(0, 0, 4), true, "X squares stay open for all")
+	g.pawns[0].fill(BoardPath.LAST)
+	g.pawns[0][0] = 2
+	eq(has_event(g.apply_throw(3), "no_move"), true, "nothing else to move: the throw is lost")
+	return true
+
+
+func test_nobody_can_move() -> bool:
+	var g := new_game([0, 2] as Array[int])
+	g.pawns[0].fill(BoardPath.OUTER_LEN - 1)
+	g.pawns[2].fill(BoardPath.OUTER_LEN - 1)
+	g.pawns[2][0] = BoardPath.OUTER_LEN - 2
+	eq(has_event(g.apply_throw(3), "inside_open"), false, "one pawn can still move")
+	g.apply_throw(1)
+	eq(has_event(g.move(0, 0), "inside_open"), true, "all wait at the locked inside: it opens")
+	eq([g.has_captured[0], g.has_captured[2], g.can_move(0, 0, 1)], [true, true, true], "for everybody")
 	return true
 
 

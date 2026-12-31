@@ -297,6 +297,27 @@ def build_pad():
     export("pad")
 
 
+def build_tray():
+    """Wooden tray for the six pawns that wait outside; lies on the border of the board.
+    Bottom at z = 0, felt at z = 0.035 (TRAY_FLOOR in main.gd)."""
+    new_scene()
+    wood = mat("TrayWood", "#6b3d1e", 0.45)
+    felt = mat("Felt", "#6b1f24", 0.95)
+    socket = mat("Socket", "#30100f", 0.95)
+    trim = mat("TrayTrim", "#d9aa45", 0.4, 0.5)
+    x, y, w = 1.66, 0.34, 0.07  # half length, half width, thickness of the frame
+    parts = [box("Felt", (2 * x - w, 2 * y - w, 0.035), (0, 0, 0.0175), felt, 0.0)]
+    for s in (-1, 1):
+        parts.append(box("Long", (2 * x, w, 0.085), (0, s * (y - w / 2), 0.0425), wood, 0.022))
+        parts.append(box("Short", (w, 2 * y, 0.085), (s * (x - w / 2), 0, 0.0425), wood, 0.022))
+        parts.append(box("TrimL", (2 * x - 2 * w, 0.014, 0.05), (0, s * (y - w - 0.006), 0.025), trim, 0.0))
+        parts.append(box("TrimS", (0.014, 2 * y - 2 * w, 0.05), (s * (x - w - 0.006), 0, 0.025), trim, 0.0))
+    for i in range(6):
+        parts.append(cyl("Socket", 0.215, 0.004, ((i - 2.5) * 0.52, 0, 0.036), socket, 24))
+    join(parts, "Tray")
+    export("tray")
+
+
 def build_room():
     new_scene()
     floor = mat("Floor", "#4d3627", 0.85)
@@ -928,7 +949,7 @@ def build_photos():
 
 
 # The old stylised build_character() people are replaced by build_people.py (MakeHuman).
-BUILDS = {"chair": build_chair, "table": build_table, "pad": build_pad, "room": build_room,
+BUILDS = {"chair": build_chair, "table": build_table, "pad": build_pad, "tray": build_tray, "room": build_room,
           "cowrie": build_cowrie, "board": build_board, "pawn": build_pawn, "items": build_items, "studio": build_studio,
           "photos": build_photos}
 ONLY = sys.argv[sys.argv.index("--") + 2:] if "--" in sys.argv else []  # e.g. "-- <project> cowrie"

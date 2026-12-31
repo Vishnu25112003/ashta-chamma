@@ -17,6 +17,9 @@ Build from that section; anything under "Open" still needs an answer.
   All up and all down give another throw. Pawns start outside; a player's first pawn of the match needs a 1, every later
   one (cut pawns too) a 1 or a 5. A cut pawn goes outside. Without a cut nobody passes the last outer square.
   Simulated matches take about a third longer than with 4 pawns and 4 shells.
+- **Hold and tap** (2026-12-31, the owner's): two pawns of one player on a square hold it: no opponent can land there, but
+  others can pass. X squares stay open for all. The player always taps the pawn to move, even with one choice.
+  Added so that a match cannot get stuck: if no throw could move anybody, the inside opens for all.
 - **No computer opponents in arenas** (2026-12-31): if nobody joins within 30 s, the search ends with
   "No players available", nothing is paid, and the player can try again.
 - **Leaderboard counts wins against real players only.** If a real opponent leaves mid-match, the match still counts.

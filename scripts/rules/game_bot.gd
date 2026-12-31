@@ -21,7 +21,7 @@ static func score(g: GameState, m: Dictionary) -> float:
 	if to == BoardPath.LAST:
 		v += 80.0
 	var c := BoardPath.cell(seat, to)
-	if BoardPath.is_safe(c):
+	if BoardPath.is_safe(c) or to > 0 and g.pawns[seat].has(to):  # an X square, or holding it with another pawn
 		v += 15.0
 	else:
 		for os in g.seats:
@@ -31,8 +31,8 @@ static func score(g: GameState, m: Dictionary) -> float:
 				if oi >= 0 and BoardPath.cell(os, oi) == c:
 					v += 100.0
 		v -= _danger(g, seat, c) * 12.0
-	if from > 0 and BoardPath.is_safe(BoardPath.cell(seat, from)):
-		v -= 8.0  # leaving a safe square
+	if from > 0 and (BoardPath.is_safe(BoardPath.cell(seat, from)) or g.pawns[seat].count(from) == 2):
+		v -= 8.0  # leaving a safe square, or a pawn that needs this one
 	return v
 
 

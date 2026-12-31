@@ -849,9 +849,9 @@ static func anim_seconds(res: Dictionary) -> float:
 	var t := 0.0
 	match res.get("kind", ""):
 		"throw":
-			t += 0.7 + (1.0 if res["bonus"] else 0.6)
+			t += 1.15 + (1.0 if res["bonus"] else 0.6)
 		"move":
-			t += (int(res["to"]) - int(res["from"])) * 0.1 + 0.2
+			t += (int(res["to"]) - int(res["from"])) * 0.17 + 0.3
 			if not res["captured"].is_empty():
 				t += 0.4
 		"timeout":
@@ -859,7 +859,7 @@ static func anim_seconds(res: Dictionary) -> float:
 			if not res["action"].is_empty():
 				t += anim_seconds(res["action"])
 	for e: Dictionary in res.get("events", []):
-		if e["type"] in ["capture", "home", "no_move", "cancelled", "finished", "out"]:
+		if e["type"] in ["capture", "home", "no_move", "cancelled", "finished", "out", "inside_open"]:
 			t += 1.0
 		elif e["type"] == "turn":
 			t += 0.6

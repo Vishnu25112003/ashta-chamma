@@ -10,6 +10,8 @@ const SEAT_NAMES: Array[String] = ["Blue", "Green", "Red", "Yellow"]
 const SEAT_DIRS: Array[Vector3] = [Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(-1, 0, 0)]
 const PAWN_RADIUS := 0.2  # of the model's foot; a pawn alone on its square is drawn larger
 const BOARD_Y := 0.03
+const TRAY_FLOOR := 0.035    # height of the felt in a tray
+const STEP_SECONDS := 0.17   # one square; keep in step with Net.anim_seconds
 const PAD_POS := Vector3(-6.0, 0, 0.4)  # wide layout: throwing pad beside the board, as seen by the player at the bottom
 const PAD_SCALE := 1.65     # pad and shells are drawn larger than life so throws are easy to read
 const PAD_SCALE_TALL := 1.5
@@ -36,7 +38,9 @@ var challenge := ""            # code of the friend to invite into the room that
 
 var cam: Camera3D
 var pawns_root: Node3D
+var holds_root: Node3D  # rings under pawns that hold a square
 var marks_root: Node3D
+var _blob: StandardMaterial3D
 var pawn_nodes := {}  # Vector2i(seat, pawn) -> MeshInstance3D
 var cowries: Array[Node3D] = []
 
@@ -71,7 +75,6 @@ var pad_at := PAD_POS     # where the pad is in this layout
 var pad_scale := PAD_SCALE
 var foe_pad: Node3D       # portrait: opponents throw here, at the top
 var foe_scale := 1.0
-var auto_pawn := -1       # pawn being moved automatically this turn
 var pause_panel: Control
 var top_bar: Control
 var lobby_name: Control
@@ -262,7 +265,7 @@ func _cell_pos(c: Vector2i, y := BOARD_Y) -> Vector3:
 ## Where a pawn waits outside the board: a row on the cloth's border, on its player's side.
 func _tray_pos(seat: int, slot: float) -> Vector3:
 	var out := SEAT_DIRS[seat]
-	return out * 3.92 + Vector3(out.z, 0, -out.x) * (slot - (GameRules.PAWNS_PER_PLAYER - 1) / 2.0) * 0.52 + Vector3(0, BOARD_Y, 0)
+	return out * 3.92 + Vector3(out.z, 0, -out.x) * (slot - (GameRules.PAWNS_PER_PLAYER - 1) / 2.0) * 0.52 + Vector3(0, BOARD_Y + TRAY_FLOOR, 0)
 
 
 ## Has this player no pawn on the squares (all still outside or home)?
@@ -304,6 +307,8 @@ func _build_board() -> void:
 		_box(Vector3(0.94, 0.002, 0.94), _cell_pos(BoardPath.cell(s, 0), 0.028), tint, board)
 	pawns_root = Node3D.new()
 	add_child(pawns_root)
+	holds_root = Node3D.new()
+	add_child(holds_root)
 	marks_root = Node3D.new()
 	add_child(marks_root)
 
@@ -360,15 +365,17 @@ func _build_pawns() -> void:
 	var mesh := ItemLooks.pawn_mesh(style)
 	for s in state.seats:
 		var mats := ItemLooks.pawn_materials(style, SEAT_COLORS[s])
-		var plate := StandardMaterial3D.new()  # under the pawns that wait outside
-		plate.albedo_color = SEAT_COLORS[s].darkened(0.6)
-		plate.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var mid := (GameRules.PAWNS_PER_PLAYER - 1) / 2.0
-		_box(Vector3(3.2, 0.002, 0.6) if s % 2 == 0 else Vector3(0.6, 0.002, 3.2), _tray_pos(s, mid) - Vector3(0, 0.002, 0), plate, pawns_root)
+		var tray := _model("tray.glb")
+		tray.position = _tray_pos(s, (GameRules.PAWNS_PER_PLAYER - 1) / 2.0) - Vector3(0, TRAY_FLOOR, 0)
+		tray.rotation.y = PI / 2 * s
+		_tint(tray, "Felt", SEAT_COLORS[s].darkened(0.55))
+		_tint(tray, "Socket", SEAT_COLORS[s].darkened(0.75))
+		pawns_root.add_child(tray)
 		for p in state.pawns[s].size():
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
 			ItemLooks.dress_pawn(mi, mats)
+			mi.add_child(_blob_shadow())
 			pawns_root.add_child(mi)
 			pawn_nodes[Vector2i(s, p)] = mi
 
@@ -379,6 +386,40 @@ func _build_cowries() -> void:
 		root.visible = false
 		add_child(root)
 		cowries.append(root)
+
+
+## Soft dark spot under a pawn: phones draw no real shadows.
+func _blob_shadow() -> MeshInstance3D:
+	if _blob == null:
+		var g := Gradient.new()
+		g.colors = PackedColorArray([Color(0, 0, 0, 0.6), Color(0, 0, 0, 0.45), Color(0, 0, 0, 0)])
+		g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.width = 64
+		gt.height = 64
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.0, 0.5)
+		_blob = StandardMaterial3D.new()
+		_blob.albedo_texture = gt
+		_blob.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_blob.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var m := MeshInstance3D.new()
+	m.name = "Shadow"
+	m.mesh = _quad(0.62)
+	m.material_override = _blob
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.position = Vector3(0.03, 0.006, 0.02)
+	return m
+
+
+## Lifts a pawn on its way over the board; the shadow stays on the ground and fades.
+func _set_pawn(node: MeshInstance3D, ground: Vector3, height: float) -> void:
+	node.position = ground + Vector3(0, height, 0)
+	var sh: MeshInstance3D = node.get_node("Shadow")
+	sh.position.y = 0.006 - height / node.scale.y
+	sh.transparency = clampf(height * 1.2, 0.0, 0.7)
 
 
 ## Positions of every pawn, spreading pawns that share a square.
@@ -398,12 +439,16 @@ func _pawn_targets() -> Dictionary:
 			by_cell[c].append(Vector2i(s, p))
 	for c: Vector2i in by_cell:
 		var list: Array = by_cell[c]
-		var k := int(ceil(sqrt(list.size())))
-		var spacing := 0.84 / k
+		var n := list.size()
+		var cols := ceili(sqrt(n))
+		var rows := ceili(n / float(cols))
+		var spacing := 0.46 if cols == 2 else 0.9 / cols
 		var scale_f := minf(1.45, spacing / (PAWN_RADIUS * 2.05))
-		for i in list.size():
-			var off := Vector3((i % k - (k - 1) / 2.0) * spacing, 0, (i / k - (k - 1) / 2.0) * spacing)
-			out[list[i]] = {"pos": _cell_pos(c, BOARD_Y) + off, "scale": scale_f}
+		for i in n:  # rows of pawns side by side, the last row centred too
+			var row := i / cols
+			var in_row := mini(cols, n - row * cols)
+			var off := Vector3((i % cols - (in_row - 1) / 2.0) * spacing, 0, (row - (rows - 1) / 2.0) * spacing)
+			out[list[i]] = {"pos": _cell_pos(c, BOARD_Y) + _view_basis() * off, "scale": scale_f}
 	return out
 
 
@@ -425,8 +470,40 @@ func _layout_pawns(animate: bool) -> void:
 		else:
 			node.position = t["pos"]
 			node.scale = Vector3.ONE * t["scale"]
+	_show_holds()
 	if tw:
 		await tw.finished
+
+
+## A gold ring under two or more pawns that hold their square.
+func _show_holds() -> void:
+	for ch in holds_root.get_children():
+		ch.queue_free()
+	if state == null:
+		return
+	for s in state.seats:
+		var seen := {}
+		for i: int in state.pawns[s]:
+			if i < 0 or seen.has(i):
+				continue
+			seen[i] = true
+			var c := BoardPath.cell(s, i)
+			if BoardPath.is_safe(c) or not state.is_holding(s, c):
+				continue
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.41
+			tm.outer_radius = 0.47
+			tm.rings = 32
+			tm.ring_segments = 6
+			ring.mesh = tm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color("#f2b632")
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			ring.material_override = m
+			ring.scale.y = 0.4
+			ring.position = _cell_pos(c, BOARD_Y + 0.008)
+			holds_root.add_child(ring)
 
 
 # ---------------------------------------------------------------- camera
@@ -607,7 +684,6 @@ func _begin(new_state: GameState) -> void:
 			return  # left, or the connection dropped, meanwhile
 		versus.queue_free()
 		versus = null
-	auto_pawn = -1
 	_layout_match()
 	_build_pawns()
 	_layout_pawns(false)
@@ -711,15 +787,6 @@ func _bot_act() -> void:
 	else:
 		var m := GameBot.choose(state)
 		_enqueue(state.move(m["pawn"], m["roll_index"]), {})
-
-
-## No pawn to choose (see GameState.forced_move): play the move for the player.
-func _auto_move(m: Dictionary) -> void:
-	auto_pawn = m["pawn"]
-	var expected := action_seq
-	await get_tree().create_timer(0.35).timeout
-	if state != null and action_seq == expected and not busy and not awaiting and state.phase == GameState.Phase.MOVE:
-		_do_move(m["pawn"], m["roll_index"])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -852,14 +919,20 @@ func _play_throw(res: Dictionary) -> void:
 func _play_move(res: Dictionary) -> void:
 	var seat: int = res["seat"]
 	var node: MeshInstance3D = pawn_nodes[Vector2i(seat, res["pawn"])]
-	node.scale = Vector3.ONE
-	for i in range(res["from"] + 1, res["to"] + 1):
+	_show_holds()
+	node.scale = Vector3.ONE * 1.25
+	var full := node.scale
+	for i in range(res["from"] + 1, res["to"] + 1):  # hops from square to square and lands softly
+		var from := Vector3(node.position.x, BOARD_Y, node.position.z)
 		var target := _cell_pos(BoardPath.cell(seat, i), BOARD_Y)
+		var far: bool = res["from"] == GameState.OUTSIDE
+		var up := 0.55 if far else 0.32
 		var tw := create_tween()
-		var hop := 0.15 if res["from"] == GameState.OUTSIDE else 0.05
-		tw.tween_property(node, "position", target + Vector3(0, 0.3, 0), hop)
-		tw.tween_property(node, "position", target, hop)
+		tw.tween_method(func(t: float) -> void:
+			_set_pawn(node, from.lerp(target, t), sin(t * PI) * up), 0.0, 1.0, STEP_SECONDS * (1.9 if far else 0.75)).set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_SINE)
 		tw.tween_callback(Sfx.play.bind("step", randf_range(0.92, 1.1)))
+		tw.tween_property(node, "scale", full * Vector3(1.1, 0.86, 1.1), STEP_SECONDS * 0.1)
+		tw.tween_property(node, "scale", full, STEP_SECONDS * 0.15)
 		await tw.finished
 	for cap: Dictionary in res["captured"]:
 		_react(cap["seat"], "sad")
@@ -868,7 +941,10 @@ func _play_move(res: Dictionary) -> void:
 		var spots := _pawn_targets()
 		for cap: Dictionary in res["captured"]:
 			var key := Vector2i(cap["seat"], cap["pawn"])
-			tw2.tween_property(pawn_nodes[key], "position", spots[key]["pos"], 0.4).set_trans(Tween.TRANS_QUAD)
+			var cn: MeshInstance3D = pawn_nodes[key]
+			var from := cn.position
+			tw2.tween_method(func(t: float) -> void:  # flies back outside in a high curve
+				_set_pawn(cn, from.lerp(spots[key]["pos"], t), sin(t * PI) * 1.1), 0.0, 1.0, 0.45).set_trans(Tween.TRANS_SINE)
 		await tw2.finished
 	await _layout_pawns(true)
 	await _play_events(res["events"])
@@ -891,6 +967,8 @@ func _play_events(events: Array) -> void:
 				await _show_banner("Pawn reached home! Extra throw!", Color("#7be08a"))
 			"extra_throw":
 				pass
+			"inside_open":
+				await _show_banner("Nobody can move. The inside opens for all!", Color("#ffd35c"))
 			"bonus_throw":
 				pass
 			"no_move":
@@ -922,7 +1000,8 @@ func _play_events(events: Array) -> void:
 func _after_action() -> void:
 	if state.phase == GameState.Phase.GAME_OVER:
 		return
-	selected_roll = 0
+	var lm := state.legal_moves()
+	selected_roll = 0 if lm.is_empty() else lm[0]["roll_index"]  # a throw that can be used
 	time_left = GameRules.TURN_SECONDS
 	clock_called = false
 	timer_bar.max_value = GameRules.TURN_SECONDS
@@ -941,14 +1020,10 @@ func _after_action() -> void:
 		if mine:
 			_show_marks()
 			hint_label.text = "Tap a glowing pawn" if not UIKit.wide else "%s: tap a glowing pawn to move" % ("Your turn" if you else who)
-			var forced := state.forced_move(auto_pawn)
-			if not forced.is_empty():
-				_auto_move(forced)
 		else:
 			hint_label.text = "%s is choosing a move..." % who
 		_set_throw_enabled(false)
 	else:
-		auto_pawn = -1
 		_clear_marks()
 		if mine:
 			hint_label.text = "%s: throw %s%s" % ["Your turn" if you else who, _entry_text(state.current) + " to enter" if _none_on_board(state.current) else "the cowries",
@@ -973,27 +1048,47 @@ func _animate_cowries(seat: int, ups: int) -> void:
 		k = foe_scale
 		pad = foe_pad.position + Vector3(0, PAD_TOP * k, 0)
 	Sfx.play("shake")
-	get_tree().create_timer(0.5).timeout.connect(Sfx.play.bind("land"))
+	for hit: Array in [[0.46, 1.0], [0.72, 1.15], [0.86, 1.3]]:  # the bounces, see _shell_at
+		get_tree().create_timer(hit[0]).timeout.connect(Sfx.play.bind("land", hit[1]))
 	for i in cowries.size():
 		var cw := cowries[i]
 		cw.visible = true
 		cw.scale = Vector3.ONE * k
-		var start := hand + Vector3(randf_range(-0.15, 0.15), 0, randf_range(-0.15, 0.15))
+		var start := hand + Vector3(randf_range(-0.25, 0.25), randf_range(-0.2, 0.2), randf_range(-0.25, 0.25))
 		# Land on this player's own pad, spread out so the shells don't overlap.
 		var ang := TAU * (i + randf_range(-0.2, 0.2)) / cowries.size()
 		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.44, 0.52) + Vector3(0, 0.085 if faces[i] else 0.075, 0)) * k
-		var end_rot := Vector3(0.0 if faces[i] else PI, randf() * TAU, 0)
-		var start_rot := end_rot + Vector3(TAU * 3, TAU, TAU * 2)
-		cw.position = start
-		cw.rotation = start_rot
-		var dur := randf_range(0.55, 0.68)
-		tw.tween_method(func(t: float) -> void:
-			var p := start.lerp(land, t)
-			p.y += sin(t * PI) * 1.2 * (1.0 - t * 0.4)
-			cw.position = p
-			cw.rotation = start_rot.lerp(end_rot, 1.0 - pow(1.0 - t, 3.0)),
-			0.0, 1.0, dur)
+		var way := Vector3(land.x - start.x, 0, land.z - start.z).normalized()
+		var hits: Array[Vector3] = [start, land - way * randf_range(0.3, 0.42) * k, land - way * randf_range(0.06, 0.12) * k, land]
+		var roll := Vector3.UP.cross(way)  # rolls forward, the way it flies
+		var rest := Basis.from_euler(Vector3(0.0 if faces[i] else PI, randf() * TAU, 0))
+		var spin := TAU * randf_range(1.6, 2.4)
+		var rock := randf_range(0.18, 0.32) * (1 if randf() < 0.5 else -1)
+		var last := randf_range(0.0, 0.05)
+		tw.tween_method(func(t: float) -> void: _shell_at(cw, maxf(0.0, t - last), hits, roll, rest, spin, rock, k), 0.0, THROW_SECONDS + last, THROW_SECONDS + last)
 	await tw.finished
+
+
+const THROW_SECONDS := 1.1  # keep in step with Net.anim_seconds
+
+
+## A shell t seconds after it left the hand: it flies, bounces twice while it rolls out, then rocks until it rests.
+func _shell_at(cw: Node3D, t: float, hits: Array[Vector3], roll: Vector3, rest: Basis, spin: float, rock: float, k: float) -> void:
+	var p := hits[3]
+	var up := 0.0
+	var part := [[0.0, 0.46, 1.1], [0.46, 0.72, 0.34 * k], [0.72, 0.86, 0.1 * k]]  # from, to, height
+	for i in 3:
+		if t < part[i][1]:
+			var u: float = (t - part[i][0]) / (part[i][1] - part[i][0])
+			p = hits[i].lerp(hits[i + 1], u)
+			up = 4.0 * u * (1.0 - u) * part[i][2]
+			break
+	var angle := spin * pow(maxf(0.0, 1.0 - t / 0.86), 1.6)
+	if t > 0.86:
+		var s := (t - 0.86) / (THROW_SECONDS - 0.86)
+		angle = rock * sin(s * TAU * 1.5) * (1.0 - s)
+	up += absf(sin(angle)) * 0.07 * k  # on its edge it stands higher
+	cw.transform = Transform3D((Basis(roll, angle) * rest).scaled(Vector3.ONE * k), p + Vector3(0, up, 0))
 
 
 # ---------------------------------------------------------------- highlights

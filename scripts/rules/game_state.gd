@@ -132,7 +132,21 @@ func can_move(seat: int, pawn: int, roll: int) -> bool:
 		return false  # exact throw needed to reach the centre
 	if GameRules.MUST_CAPTURE_TO_ENTER and to >= BoardPath.OUTER_LEN and not has_captured[seat]:
 		return false
-	return true
+	return not _held(seat, BoardPath.cell(seat, to))
+
+
+## Two pawns of one player on a square hold it: nobody else can land there. (On X squares everybody is safe anyway.)
+func _held(seat: int, c: Vector2i) -> bool:
+	if BoardPath.is_safe(c):
+		return false
+	for os in seats:
+		if os != seat and is_holding(os, c):
+			return true
+	return false
+
+
+func is_holding(seat: int, c: Vector2i) -> bool:
+	return pawns[seat].count(BoardPath.path(seat).find(c)) >= 2
 
 
 ## Legal moves for the current player: [{pawn, roll_index, roll, from, to}].
@@ -155,25 +169,6 @@ func legal_moves() -> Array:
 				seen_idx.append(idx)
 				out.append({"pawn": p, "roll_index": ri, "roll": r, "from": idx, "to": 0 if idx == OUTSIDE else idx + r})
 	return out
-
-
-## The move to play for the player when there is no pawn to choose: every legal move starts from the
-## same square, or `follow` (the pawn already moved this way this turn) can use another throw.
-## With several throws waiting the best order is picked. Empty = the player must choose.
-func forced_move(follow := -1) -> Dictionary:
-	var lm := legal_moves()
-	if follow >= 0:
-		var at: int = pawns[current][follow]
-		var own := lm.filter(func(m: Dictionary) -> bool: return m["from"] == at)
-		if not own.is_empty():
-			lm = own
-	var best := {}
-	for m: Dictionary in lm:
-		if m["from"] != lm[0]["from"]:
-			return {}
-		if best.is_empty() or GameBot.score(self, m) > GameBot.score(self, best):
-			best = m
-	return best
 
 
 func move(pawn: int, roll_index: int) -> Dictionary:
@@ -245,6 +240,15 @@ func timeout() -> Dictionary:
 	return res
 
 
+## True when no throw at all would let this player move.
+func _stuck(seat: int) -> bool:
+	for p in pawns[seat].size():
+		for ups in GameRules.COWRIES + 1:
+			if can_move(seat, p, GameRules.throw_value(ups)):
+				return false
+	return true
+
+
 func _all_home(seat: int) -> bool:
 	for i: int in pawns[seat]:
 		if i != BoardPath.LAST:
@@ -286,6 +290,10 @@ func _end_turn(ev: Array) -> void:
 		phase = Phase.GAME_OVER
 		ev.append({"type": "game_over"})
 		return
+	if active.all(_stuck):  # everybody waits at the locked inside and nobody is left to capture
+		for s in active:
+			has_captured[s] = true
+		ev.append({"type": "inside_open", "seat": current})
 	var i := seats.find(current)
 	while true:
 		i = (i + 1) % seats.size()

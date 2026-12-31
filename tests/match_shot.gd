@@ -82,21 +82,29 @@ func _initialize() -> void:
 	var tapped: bool = main.state.pawns[0].max() == 0
 	print("TAP ", "ok" if tapped else "FAIL %s" % [main.state.pawns[0]])
 	ok = ok and tapped
-	# Ashta then 1 with every pawn outside: 1 brings a pawn in, 12 moves it, and both throws must be played without a tap.
+	# Ashta then 1 with every pawn outside: nothing moves until the player taps.
 	while main.busy:
 		await process_frame
 	main.state = GameState.new([0, 1, 2, 3] as Array[int])
-	main.auto_pawn = -1
 	main.state.apply_throw(0)
 	main.state.apply_throw(1)
 	main._layout_pawns(false)
 	main._after_action()
-	for i in 80:
-		await create_timer(0.1).timeout
-		if main.state.pawns[0].max() == 12:
-			break
-	print("AUTO ", "ok" if main.state.pawns[0].max() == 12 else "FAIL %s" % [main.state.pawns[0]])
-	ok = ok and main.state.pawns[0].max() == 12
+	await create_timer(1.2).timeout
+	var waits: bool = main.state.pawns[0].max() == -1 and main.selected_roll == 1 and main.marks_root.get_child_count() > 0
+	print("WAITS ", "ok" if waits else "FAIL")
+	ok = ok and waits
+	main.state.pawns[0].assign([4, 4, 9, 9, 9, -1])
+	main.state.pawns[1].assign([3, 3, 3, 3, -1, -1])
+	main.state.pawns[2].assign([5, 5, 5, 5, 5, -1])
+	main.state.pawns[3].assign([2, 2, -1, -1, -1, -1])
+	main._clear_marks()
+	main._layout_pawns(false)
+	await _shot("v_hold", 0.3)
+	main.busy = true
+	main._animate_cowries(0, 3)
+	for k in 6:
+		await _shot("v_shell_%d" % k, 0.12)
 	print("MATCH DONE" if ok else "MATCH FAIL: versus did not lead to the table")
 	quit(0 if ok else 1)
 

@@ -7,6 +7,7 @@ const MIN_SECONDS := 1.6  # long enough to read the logo, short enough not to an
 const TIPS := [
 	"All 6 shells up moves 6 and Ashta (all down) moves 12. Both give another throw!",
 	"Your first pawn needs a 1 to enter. After that, a 1 or a 5 brings in a pawn.",
+	"Two of your pawns on one square hold it: nobody can cut them.",
 	"Pawns standing on the crossed squares are safe from capture.",
 	"Capture an opponent's pawn before you can enter the inner ring.",
 	"Three bonus throws in a row cancel your turn. Don't get greedy!",
