@@ -1,6 +1,6 @@
 # Accounts, coins and the leaderboard against a real server and database (see docs/FEATURE_PLAN.md):
 # ROLE=server DATA_URL=... godot --headless --path . --script res://tests/accounts_test.gd -- --server
-# ROLE=client godot --headless --path . --script res://tests/accounts_test.gd      (prints ACCOUNTS ok / FAIL)
+# ROLE=client DATA_URL=... godot --headless --path . --script res://tests/accounts_test.gd      (prints ACCOUNTS ok / FAIL)
 # ROLE=partner ...                   (start it before the client: the real opponent, stopped by the client's end)
 # This server ends arena games at once with Asha in first place. In arena 1 it starts without waiting for
 # a second player, so that game is training against a computer.
@@ -121,6 +121,54 @@ func _client() -> void:
 	await create_timer(1.0).timeout
 	await net.account("sync")
 	eq([prof.data["coins"], prof.data["online_wins"], prof.owns("pawn_glass")], [coins, 3, true], "coins, wins and items come back from the database")
+	await _google(token, coins)
+
+
+## Google sign-in, with a row in `logins` as server/google.ts leaves it.
+func _google(token: String, coins: int) -> void:
+	var google_id := "test-" + str(Time.get_unix_time_from_system())
+	var level := 4
+	prof.data["name"] = "Asha"
+	prof.data["level"] = level
+	eq((await net.account("google", "f".repeat(64))).has("waiting"), true, "not signed in in the browser yet")
+	eq((await net.account("google", "x")).has("error"), true, "a bad request")
+	var state := await _browser(google_id)
+	eq((await net.account("google", state)).has("signed_in"), true, "first sign-in keeps this player")
+	eq([prof.data["google"], prof.data["coins"]], [true, coins], "shown as signed in")
+	eq((await net.account("google", state)).has("waiting"), true, "a sign-in works once")
+	prof.data = prof.defaults()  # a new phone, already played on
+	prof.record_game(1, 9, "friends")
+	await net.account("sync")
+	var guest: String = prof.data["account"]
+	eq([prof.data["coins"], prof.data["google"]], [500, false], "a new phone starts as a guest")
+	var guest_token: String = prof.data["token"]
+	eq((await net.account("google", await _browser(google_id))).has("switched"), true, "sign-in on the new phone")
+	eq([prof.data["coins"], prof.data["online_wins"], prof.owns("pawn_glass"), prof.data["level"], prof.data["name"]],
+		[coins, 3, true, level, "Asha"], "everything is there, level and name too")
+	eq([prof.data["token"] == guest_token, prof.data["account"] != guest], [true, true], "the new phone's secret opens it now")
+	var xp: int = prof.data["xp"]
+	prof.record_game(3, 0, "practice")
+	await net.account("sync")
+	prof.data = prof.defaults()
+	prof.data["token"] = guest_token
+	await create_timer(1.0).timeout
+	prof.data["account"] = "somebody else"
+	await net.account("sync")
+	eq(prof.data["xp"], xp + 12, "progress of another account is not taken over; the stored one comes back")
+	prof.data["token"] = token  # the old phone
+	await net.account("sync")
+	eq([prof.data["coins"], prof.data["google"], prof.data["level"], prof.data["online_wins"]], [500, false, 1, 0], "the old phone is signed out")
+
+
+func _browser(google_id: String) -> String:
+	var state := Crypto.new().generate_random_bytes(32).hex_encode()
+	var req := HTTPRequest.new()
+	root.add_child(req)
+	req.request(OS.get_environment("DATA_URL") + "/logins", ["Content-Type: application/json"], HTTPClient.METHOD_POST,
+		JSON.stringify({"state_hash": state.sha256_text(), "google_id": google_id}))
+	eq((await req.request_completed)[1], 201, "browser part done")
+	req.queue_free()
+	return state
 
 
 func eq(a: Variant, b: Variant, what: String) -> void:

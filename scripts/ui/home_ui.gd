@@ -1105,7 +1105,48 @@ func open_settings() -> void:
 			Sfx.apply()
 			open_settings())
 		_setting_row(v, e[1]).add_child(b)
+	var google := UIKit.pill_button("Signed in" if Profile.data["google"] else "Sign in", "green" if Profile.data["google"] else "orange", "", Vector2(190, 64), 26)
+	google.disabled = Profile.data["google"]
+	google.pressed.connect(open_google)
+	_setting_row(v, "Google account").add_child(google)
 	_note(v, "Ashta Chamma · font Baloo 2 (SIL Open Font License)", Color(1, 1, 1, 0.45))
+
+
+func open_google() -> void:
+	var v := open_dialog("Google account", 684)
+	_note(v, "Sign in to keep your coins, items, level and wins safe, and to play on with them on a new phone.")
+	_note(v, "If you signed in on another phone before, that player opens here and replaces the player on this phone.", UIKit.GOLD)
+	var go := UIKit.pill_button("Continue with Google", "blue", "", Vector2(520, 100), 34)
+	go.pressed.connect(func() -> void:
+		close_dialog()
+		_google_login())
+	v.add_child(go)
+
+
+## Opens Google in the browser, then asks the game server until the sign-in has arrived there.
+func _google_login() -> void:
+	var state := Crypto.new().generate_random_bytes(32).hex_encode()
+	var login := {"on": true}
+	OS.shell_open(Net.GOOGLE_LOGIN + state)
+	show_busy("Sign in with Google in your browser, then come back here.", func() -> void: login["on"] = false)
+	var give_up := Time.get_ticks_msec() + 300000
+	var res := {}
+	while login["on"] and Time.get_ticks_msec() < give_up:
+		await get_tree().create_timer(2.0).timeout
+		if login["on"]:
+			res = await Net.account("google", state)
+			if res.has("account") and not res.has("waiting"):
+				break  # an answer from the server, good or bad; without one the connection failed: ask again
+	if not login["on"]:
+		return
+	hide_busy()
+	if res.has("switched"):
+		name_edit.text = Profile.data["name"]
+		toast("Welcome back, %s!" % Profile.display_name())
+	elif res.has("signed_in"):
+		toast("Signed in. Your progress is safe.")
+	else:
+		toast(res["error"] if res.get("error", "") != "" else "Google sign-in took too long. Please try again.", true)
 
 
 # ================================================================ coin store / collection

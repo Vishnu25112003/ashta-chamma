@@ -22,6 +22,10 @@ const DEFAULT_PORT := 9080        # game connections (internet server and Wi-Fi 
 const DISCOVERY_PORT := 9081      # Wi-Fi host announcements
 ## Internet server address (Render, see docs/FEATURE_PLAN.md). Use online_server(), not this.
 const LIVE_SERVER := "wss://ashta-chamma-server-bpui.onrender.com"
+## Google sign-in: the page, and where Google sends the player afterwards (server/google.ts).
+const GOOGLE_LOGIN := "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid&prompt=select_account" \
+	+ "&client_id=273258926226-qolrejq14rlruesaa3tnb54u5h4ojns1.apps.googleusercontent.com" \
+	+ "&redirect_uri=https%3A%2F%2Fjmjyvaruyqqunlezxaum.supabase.co%2Ffunctions%2Fv1%2Fgoogle&state="
 const WAKE_SECONDS := 70.0        # a sleeping free server needs about a minute to answer
 const MAX_NAME := 16
 const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"

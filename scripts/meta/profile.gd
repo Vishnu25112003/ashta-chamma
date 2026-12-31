@@ -132,6 +132,7 @@ static func defaults() -> Dictionary:
 		"tasks_day": -1, "tasks_claimed": [],  # paid on this day
 		"task_day": -1, "task_games": 0, "task_wins": 0, "task_captures": 0,  # progress on this day
 		"arena": 0, "online_wins": 0,
+		"account": "", "google": false,  # which server account this progress belongs to; signed in with Google?
 		"token": "", "linked": false,  # the secret that opens this account; has the server answered yet?
 		"settings": {"graphics": "auto", "sound": true, "music": true, "vibration": true},
 	}
@@ -177,6 +178,13 @@ func _part(keys: Array[String]) -> Dictionary:
 
 
 func backup() -> Dictionary:
+	var out := _part(PHONE_KEYS)
+	out["account"] = data["account"]  # the server ignores progress that belongs to another account
+	return out
+
+
+## Server: the stored progress, for a phone that has just signed in to this account.
+func phone_part() -> Dictionary:
 	return _part(PHONE_KEYS)
 
 
@@ -210,6 +218,13 @@ func apply_account(a: Dictionary) -> void:
 	for k: String in SERVER_KEYS + (["online_wins"] as Array[String]):
 		if typeof(a.get(k)) == typeof(data[k]):
 			data[k] = a[k]
+	if a.get("backup") is Dictionary:  # signed in to an account that has its own progress
+		var b := merged(a["backup"])
+		for k in PHONE_KEYS:
+			data[k] = b[k]
+	if a.get("id") is String and (a.has("backup") or data["account"] == ""):
+		data["account"] = a["id"]
+	data["google"] = a.get("google", false) == true
 	clock_offset = float(a.get("now", now())) - Time.get_unix_time_from_system()
 	for kind: String in data["equipped"]:
 		if not owns(data["equipped"][kind]):
