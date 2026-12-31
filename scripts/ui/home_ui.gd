@@ -37,8 +37,14 @@ var _leaders_tile: Dictionary
 var _chests_tile: Dictionary
 var _offer_tile: Dictionary
 var _goal_bar: Dictionary
+const CHEST_COLORS: Array[Color] = [Color("#8a4a1c"), Color("#234a9c"), Color("#a3182c")]  # wooden, silver, golden
+const POLL_SECONDS := 20.0  # how often the menus ask for requests and invitations
+
 var friends := {}  # the server's last answers, see accounts.gd
 var leaders := {}  # tab -> answer
+var poll_wait := POLL_SECONDS
+var _polling := false
+var _invite_shown := ""  # room code of the last invitation that popped up
 var _overlay: Control
 var _dialog: Control
 var _toast_tw: Tween
@@ -73,9 +79,53 @@ func _init(p_main: Node) -> void:
 	visibility_changed.connect(_relayout)
 
 
-func _process(_d: float) -> void:
+func _process(delta: float) -> void:
 	if visible and _page == "home":
 		_update_reward_tiles()
+	poll_wait -= delta
+	if poll_wait <= 0.0 and not _polling and _free():
+		_poll_friends()
+
+
+## No dialog, message, lobby or typing in the way.
+func _free() -> bool:
+	return visible and _dialog == null and _state == null and _busy == null and not main.lobby_panel.visible \
+		and not get_viewport().gui_get_focus_owner() is LineEdit
+
+
+## Looks for new requests and invitations on every menu page, and shows an invitation once.
+func _poll_friends() -> void:
+	_polling = true
+	await load_friends()
+	_polling = false
+	poll_wait = POLL_SECONDS
+	var room: String = friends.get("invite", {}).get("room", "")
+	if room != "" and room != _invite_shown and _free():
+		_invite_shown = room
+		if _page != "friends" or _tab["friends"] != "inbox":  # the inbox shows it already
+			_open_invitation()
+
+
+func _open_invitation() -> void:
+	var v := open_popup("Invitation", 620)
+	_row(v, 8).add_child(UIKit.icon("people", 120))
+	_note(v, "%s invites you to play!" % friends["invite"]["name"], UIKit.CREAM)
+	var r := _row(v, 16)
+	var later := UIKit.pill_button("Later", "maroon", "", Vector2(230, 84), 30)
+	later.pressed.connect(close_dialog)
+	r.add_child(later)
+	var join := UIKit.pill_button("Join", "green", "", Vector2(250, 84), 32)
+	join.pressed.connect(join_invitation)
+	r.add_child(join)
+
+
+func join_invitation() -> void:
+	close_dialog()
+	if not friends.has("invite"):
+		return
+	code_edit.text = friends["invite"]["room"]
+	friends.erase("invite")
+	main._online_go("join")
 
 
 func _notification(what: int) -> void:
@@ -368,11 +418,6 @@ func _build_home(page: Control) -> void:
 	_offer_tile = _side_tile(right, "gem", "Offer", open_offer)
 	_side_tile(right, "?", "Rules", open_rules)
 
-	if not UIKit.wide:
-		var logo := UIKit.logo()
-		logo.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		logo.size_flags_stretch_ratio = 1.7
-		centre.add_child(logo)
 	centre.add_child(_build_pass_bar())
 	var list: Container = centre
 	if UIKit.wide:
@@ -394,9 +439,8 @@ func _build_home(page: Control) -> void:
 
 func _side_column(parent: Control) -> VBoxContainer:
 	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.custom_minimum_size.x = 124
-	v.add_theme_constant_override("separation", 0 if UIKit.wide else 26)
+	v.add_theme_constant_override("separation", 0 if UIKit.wide else 6)  # a close stack from the top
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(v)
 	return v
@@ -408,7 +452,7 @@ func _side_tile(parent: Control, icon_name: String, text: String, cb: Callable) 
 	box.add_theme_constant_override("separation", -8)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(box)
-	var side := 78.0 if UIKit.wide else 100.0
+	var side := 78.0 if UIKit.wide else 104.0
 	var b := UIKit.round_button("", side)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.tooltip_text = text
@@ -889,22 +933,40 @@ func _set_arena(i: int) -> void:
 	_place_cards(not UIKit.wide)
 
 
-## The short rules behind the "i" on an arena card.
-static func rules() -> Array[String]:
-	return ["Throw the %d cowries and move a pawn along the spiral to the centre square." % GameRules.COWRIES,
-		"Land on another player's pawn to send it back to its start. X squares are safe.",
-		"Capture once to open the inside. From the square just before your start, pawns cross diagonally onto the X square, go all the way round past the other three X squares, then round the inner squares to the centre.",
-		"You have %d seconds for each turn. Miss it and you lose one of your %d lives." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES],
-		"The first to bring all %d pawns home wins. In an arena the winner takes the prize pot. If no player joins, you train against the computer for free." % GameRules.PAWNS_PER_PLAYER]
+## The whole game, for the Rules page and the menu in a match: [title, text].
+static func rules() -> Array:
+	var n := GameRules.PAWNS_PER_PLAYER
+	return [
+		["Goal", "Bring all %d of your pawns to the centre square before the others." % n],
+		["Throw the shells", "You throw %d shells. Count the shells that are up: 1 to %d. If all are down it is Ashta: %d points." % [GameRules.COWRIES, GameRules.COWRIES, GameRules.ASHTA]],
+		["Extra throw", "You throw again after %d (all up) or %d (all down), after you cut a pawn, and when a pawn gets home. But %d times all up or all down in a row cancels your turn." % [GameRules.COWRIES, GameRules.ASHTA, GameRules.MAX_BONUS_STREAK]],
+		["Enter the board", "All pawns wait outside. Your first pawn needs a 1 to enter. After that, every pawn enters with a 1 or a 5. It comes onto your start square."],
+		["Cut a pawn", "Land on another player's pawn to cut it. It goes outside again and needs a 1 or a 5 to come back."],
+		["Safe squares", "Pawns on a square with an X cannot be cut."],
+		["Open the inside", "Your pawns stop on the last square before your start until you cut a pawn. One cut opens the inside for all your pawns, for the whole match."],
+		["The way home", "Go once around the outside. Cross onto the X square, go around the middle ring, then around the small ring and into the centre. You need the exact number to reach the centre."],
+		["Time and lives", "You have %d seconds for each turn. Miss it and you lose one of your %d lives. Without lives you are out." % [roundi(GameRules.TURN_SECONDS), GameRules.START_LIVES]],
+		["Arena prize", "In an arena the winner takes the prize pot. If no player joins, you pay nothing."],
+	]
+
+
+static func add_rules(v: Control) -> void:
+	for r: Array in rules():
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", UIKit.row_box(false, Vector4(28, 12, 28, 16)))
+		p.mouse_filter = Control.MOUSE_FILTER_PASS
+		v.add_child(p)
+		var c := VBoxContainer.new()
+		c.add_theme_constant_override("separation", 0)
+		p.add_child(c)
+		c.add_child(UIKit.label(r[0], 26, UIKit.GOLD, 4))
+		var l := UIKit.label(r[1], 22, UIKit.CREAM, 3)
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		c.add_child(l)
 
 
 func open_rules() -> void:
-	var v := open_dialog("Rules", 684)
-	for t in rules():
-		var l := UIKit.label(t, 24, UIKit.CREAM, 3)
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.add_theme_stylebox_override("normal", UIKit.row_box(false, Vector4(28, 14, 28, 18)))
-		v.add_child(l)
+	add_rules(open_dialog("How to play", 684))
 
 
 func _on_card_input(e: InputEvent) -> void:
@@ -1035,19 +1097,26 @@ func open_popup(title: String, width := 640.0) -> VBoxContainer:
 
 
 ## Shows rewards that have just been paid: the chest or present opens, one card after the other.
-func show_rewards(rewards: Array, chest := -1, title := "You got") -> void:
+func show_rewards(rewards: Array, chest := -1, title := "You got", note := "") -> void:
 	close_dialog()
 	var full: Array = rewards.filter(func(x: Dictionary) -> bool: return UIKit.reward_look(x)[1] != "0")
 	if full.is_empty():
 		return
-	var show := RewardShow.new(full, chest, title)
+	var show := RewardShow.new(full, chest, title, note)
+	var behind := get_children().filter(func(c: Node) -> bool: return c is CanvasItem and c.visible and c != _overlay and c != status_label)
+	for c: CanvasItem in behind:  # covered completely: phones need not draw it
+		c.hide()
+	show.tree_exiting.connect(func() -> void:
+		if is_queued_for_deletion() or not is_inside_tree():
+			return
+		for c: CanvasItem in behind:
+			if is_instance_valid(c):
+				c.show()
+		_refresh.call_deferred())
 	_overlay.add_child(show)
 	_dialog = show
 	await show.closed
 	_dialog = null
-	for x: Dictionary in full:
-		if x.get("coins", 0) > 0:
-			coin_burst(self, x["coins"])
 
 
 ## {coins, gems, item} from the server as a list of single rewards.
@@ -1489,27 +1558,31 @@ func chest_slots() -> Control:
 	var cards: Array[Control] = []
 	for i in Profile.CHEST_SLOTS:
 		var full: bool = i < Profile.data["chests"].size()
-		var p := PanelContainer.new()
-		p.custom_minimum_size = Vector2(152, 236)
-		p.add_theme_stylebox_override("panel", UIKit.box(Color("#7a1a28") if full else Color(0, 0, 0, 0.4), 18, UIKit.FRAME if full else UIKit.EDGE, 3, Vector4(4, 8, 4, 10)))
+		var type: int = int(Profile.data["chests"][i]["type"]) if full else 0
+		var p := UIKit.framed_card(Vector2(148, 250), CHEST_COLORS[type] if full else Color("#24120c"), false)
 		cards.append(p)
-		var v := VBoxContainer.new()
-		v.alignment = BoxContainer.ALIGNMENT_CENTER
-		p.add_child(v)
 		if not full:
-			var ghost := UIKit.icon("chest_0", 96)
-			ghost.modulate = Color(0, 0, 0, 0.5)
-			ghost.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-			v.add_child(ghost)
-			v.add_child(UIKit.centred(UIKit.label("Empty", 22, UIKit.MUTED, 3)))
-			continue
-		var type := int(Profile.data["chests"][i]["type"])
-		var pic := UIKit.icon("chest_%d" % type, 108)
+			p.modulate = Color(1, 1, 1, 0.6)
+		var v := VBoxContainer.new()
+		v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 12)
+		v.alignment = BoxContainer.ALIGNMENT_CENTER
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		p.add_child(v)
+		var pic := UIKit.icon("chest_%d" % type, 128)
 		pic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		v.add_child(pic)
-		var time := UIKit.centred(UIKit.label("", 22, UIKit.GOLD, 4))
+		if not full:
+			pic.modulate = Color(0, 0, 0, 0.5)
+			v.add_child(UIKit.centred(UIKit.label("Empty", 22, UIKit.MUTED, 3)))
+			continue
+		if Profile.chest_seconds_left(i, Profile.now()) == 0:
+			var rays := Drawn.rays(190)
+			rays.position = Vector2(-21, -15)
+			p.get_node("Inner").add_child(rays)
+		var time := UIKit.centred(UIKit.label("", 22, UIKit.GOLD, 5))
 		v.add_child(time)
-		var b := UIKit.pill_button("Open", "green", "", Vector2(136, 64), 24)
+		var b := UIKit.pill_button("Open", "green", "", Vector2(130, 64), 24)
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		b.pressed.connect(_open_chest.bind(i))
 		v.add_child(b)
 		var tick := func() -> void:
@@ -1532,7 +1605,7 @@ func _open_chest(i: int) -> void:
 		toast("You need %d gems to open it now. Or wait %s." % [gems, UIKit.time_left(left)], true)
 	else:
 		var v := open_popup("Open it now?", 600)
-		_note(v, "The chest opens by itself in %s. Open it now for %d gems?" % [UIKit.time_left(left), gems], UIKit.CREAM)
+		_note(v, "The chest opens by itself in %s. Open it now for %d gems? You have %d." % [UIKit.time_left(left), gems, Profile.data["gems"]], UIKit.CREAM)
 		var r := _row(v, 16)
 		var no := UIKit.pill_button("Wait", "maroon", "", Vector2(230, 84), 30)
 		no.pressed.connect(close_dialog)
@@ -1544,9 +1617,18 @@ func _open_chest(i: int) -> void:
 
 func _take_chest(op: String, i: int) -> void:
 	close_dialog()
+	var before: int = Profile.data["gems"]
 	var res := await act(op, i)
 	if res.has("type"):
-		show_rewards(split_rewards(res), res["type"])
+		show_rewards(split_rewards(res), res["type"], "You got", gems_paid_note(before, Profile.data["gems"], res["gems"]))
+
+
+## A chest can hold gems itself, so the balance falls by less than the price: say both numbers.
+static func gems_paid_note(before: int, after: int, found: int) -> String:
+	var paid := before + found - after
+	if paid <= 0:
+		return ""
+	return "You paid %d gems" % paid + (" and found %d inside." % found if found > 0 else ".")
 
 
 ## This week's special offer.
@@ -2094,6 +2176,8 @@ const STATES := {
 		"text": "The connection dropped. Online games can't be resumed, but your coins, level and items are safe."},
 	"not_found": {"icon": "search", "title": "Room not found", "big": "404",
 		"text": "There is no open room with that code. Check the 4 letters with your friend; rooms close once the game starts or everyone leaves."},
+	"no_players": {"icon": "search", "title": "No players available", "big": "",
+		"text": "Nobody else is looking for a match right now.\nYou paid nothing. Please try again."},
 	"full": {"icon": "lock", "title": "Room is full", "big": "",
 		"text": "That room already has 4 players. Ask your friend to make a new room, or create your own."},
 	"wifi": {"icon": "wifi_off", "title": "Game not found", "big": "",

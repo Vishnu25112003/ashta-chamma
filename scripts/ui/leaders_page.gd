@@ -150,7 +150,7 @@ func _info(tab: String, data: Dictionary) -> Control:
 
 func _explain() -> void:
 	var v := home.open_popup("Ranking")
-	for t in ["Every win against a real player in Play Online counts. Games against the computer do not.",
+	for t in ["Every win against a real player in Play Online counts. Other games do not.",
 			"A week starts on Monday at midnight in India. The best 50 of the world win coins and gems.",
 			"Collect your prize with the Last week button."]:
 		home._note(v, t, UIKit.CREAM)

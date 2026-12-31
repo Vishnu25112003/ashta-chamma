@@ -53,7 +53,7 @@ Layout ideas come from there; names, art and colours are our own (maroon, gold, 
 - Check for 3 to 6: screenshots of every page at phone size, the wide layout, and the existing play tests.
 
 ### Phase 7: needs the owner
-- Put the new server live (a push to `online-accounts` deploys it).
+- Put the new server live (a push to `online-accounts` deploys it): done 2026-12-31.
 - Google Play Billing for rupee prices, and AdMob for 2x and free rewards: both need the owner's accounts.
 - Then: Play Store page, so that the rating button has somewhere to go.
 
@@ -66,7 +66,7 @@ Layout ideas come from there; names, art and colours are our own (maroon, gold, 
 | Open a chest early | 2 gems for each hour left |
 | Pass | 100 points a step, 15 steps, 30 days |
 | Pass points | arena win 30, arena loss 15, daily task 20, daily reward 10 |
-| Lucky Throw | 1 up 25, 2 up nothing, 3 up 100, Chamma 200, Ashta 500 |
+| Lucky Throw (6 shells) | 1 up 100, 2 up nothing, 3 up 50, 4 up 75, 5 up 200, 6 up 300, Ashta 500 |
 | Lucky Throw again | 5 gems, only after a miss |
 | Daily reward extra | day 3: 5 gems, day 7: 20 gems |
 | Weekly world prizes | 1st 2,000 + 50 gems, 2nd 1,000 + 30, 3-10 500 + 15, 11-50 200 + 5 |
@@ -83,8 +83,7 @@ Layout ideas come from there; names, art and colours are our own (maroon, gold, 
 
 - Phases 1 to 6 are built and tested on this computer: unit tests, accounts, friends, lost connections, Wi-Fi, online
   quick match, and screenshots of every page at 720x1520 and 1280x720.
-- The live server still runs the old version. Until it is updated, the new app shows "after the next update of the game
-  server" for friends and weekly rankings, and arena wins give no chests, pass points or gems.
+- The live server runs the new version (checked 2026-12-31 after pushing 5407859).
 - Every price button and video button is there but gives nothing yet and says so (`_buy_with_money`, `watch_ad`,
   `STORE_URL` in `home_ui.gd`).
 - Screenshot tests: `menus_shot`, `pages_shot` (sample players), `duel_shot` (two-player match), `hud_shot` (four players).

@@ -455,81 +455,6 @@ def icons():
 GOLD_LINE = "#e6b85a"
 
 
-def chests():
-    """Three treasure chests, closed (icon_chest_0..2) and open (icon_chest_open_0..2)."""
-    looks = [("#8a4f24", "#c98a3a", "#d9d2c4"), ("#3c5a86", "#d8dde6", "#6fd0ff"), ("#8a1626", "#f2b632", "#ff4a5c")]
-    for i, (body, metal, gem) in enumerate(looks):
-        for is_open in (False, True):
-            sc = reset()
-            sc.render.resolution_x = sc.render.resolution_y = 256
-            sc.view_settings.view_transform = "Standard"  # AgX makes the colours pale
-            cam = next(o for o in sc.objects if o.type == "CAMERA")
-            cam.data.ortho_scale = 3.0 if is_open else 2.6
-            cam.location = (-2.9, -5.6, 3.7)
-            cam.rotation_euler = (Vector((0, 0, 0.18 if is_open else -0.12)) - cam.location).to_track_quat("-Z", "Y").to_euler()
-            wood_m = M("Body", body, 0.75)
-            metal_m = M("Metal", metal, 0.22, 1.0)
-            dark = M("Inside", "#2a1208", 0.8)
-            gem_m = M("Gem", gem, 0.08)
-
-            def box(loc, dims, mat, bevel=0.03):
-                bpy.ops.mesh.primitive_cube_add(size=1, location=loc)
-                o = active()
-                o.scale = dims
-                bpy.ops.object.transform_apply(scale=True)
-                return obj(o, mat, smooth=False, bevel=bevel)
-
-            box((0, 0, -0.45), (1.9, 1.2, 0.95), wood_m)
-            for x in (-0.9, 0.9):
-                box((x, 0, -0.45), (0.2, 1.28, 1.0), metal_m)
-            for z in (-0.9, -0.03):
-                box((0, 0, z), (2.04, 1.3, 0.12), metal_m)
-            # lid: half a cylinder, its hinge at the back edge
-            parts = []
-
-            def half(x0, x1, r, mat):
-                n = 24
-                pts = [(math.cos(math.pi * k / n) * r, math.sin(math.pi * k / n) * r * 0.85) for k in range(n + 1)]
-                verts = [(x0, y, z) for y, z in pts] + [(x1, y, z) for y, z in pts]
-                faces = [list(range(n + 1)), [k + n + 1 for k in range(n + 1)][::-1], [0, n + 1, 2 * n + 1, n]]
-                faces += [(k, k + 1, k + n + 2, k + n + 1) for k in range(n)]
-                me = bpy.data.meshes.new("Lid")
-                me.from_pydata(verts, [], faces)
-                o = bpy.data.objects.new("Lid", me)
-                bpy.context.collection.objects.link(o)
-                o.location = (0, -0.6, 0)
-                bpy.context.view_layer.update()
-                parts.append(obj(o, mat, smooth=False, bevel=0.02))
-
-            half(-0.95, 0.95, 0.6, wood_m)
-            for x in (-0.9, 0.0, 0.9):
-                half(x - 0.1, x + 0.1, 0.66, metal_m)
-            hinge = bpy.data.objects.new("Hinge", None)
-            sc.collection.objects.link(hinge)
-            hinge.location = (0, 0.6, 0.04)
-            for o in parts:
-                o.parent = hinge
-            if is_open:
-                hinge.rotation_euler.x = math.radians(-75)
-                box((0, 0, 0.02), (1.7, 1.0, 0.06), dark)
-                gold = M("Gold", "#ffc531", 0.2, 1.0)
-                for k in range(46):
-                    a = rng.uniform(0, 2 * math.pi)
-                    d = math.sqrt(rng.uniform(0, 1))
-                    x, y = math.cos(a) * d * 0.72, math.sin(a) * d * 0.4
-                    bpy.ops.mesh.primitive_cylinder_add(radius=0.17, depth=0.05, vertices=32,
-                        location=(x, y, 0.1 + 0.34 * (1 - d) + rng.uniform(0, 0.05)), rotation=(rng.uniform(0, 1.1), rng.uniform(-0.6, 0.6), 0))
-                    obj(active(), gold, bevel=0.012)
-                for x in (-0.42, 0.4):
-                    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1, radius=0.17, location=(x, -0.25, 0.32))
-                    obj(active(), gem_m, smooth=False)
-            else:
-                box((0, -0.68, -0.05), (0.42, 0.12, 0.46), metal_m, 0.05)
-                bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.13, location=(0, -0.76, -0.03))
-                obj(active(), gem_m)
-            render("chest_%s%d" % ("open_" if is_open else "", i))
-
-
 def gold_button(name, top, bottom, w=128, h=88, r=26, rim=5):
     """Glossy button with a polished gold rim. r = h / 2 gives a pill."""
     d, x, y = round_rect_sdf(w, h, 4, 3, w - 4, h - 7, r)
@@ -644,7 +569,7 @@ def logo_assets():
     OUT = keep
 
 
-def sheets():
+def sheets(only_chests=False):
     """Cuts the ChatGPT sheets in art/source/chatgpt/ into icons and arena pictures."""
     def load(name):
         im = bpy.data.images.load(os.path.join(PROJECT, "art", "source", "chatgpt", name))
@@ -687,6 +612,11 @@ def sheets():
         sq[oy:oy + c.shape[0], ox:ox + c.shape[1]] = c
         return sq
 
+    chests = ["chest_0", "chest_1", "chest_2", "chest_open_0", "chest_open_1", "chest_open_2"]
+    for name, c in zip(chests, cells(keyed("chests_sheet.png"), 3, 2)):
+        fit(square(c), 256, 256, "icon_" + name)
+    if only_chests:
+        return
     for file, cols, rows, names in (("icons_sheet.png", 6, 3, ICON_SHEET), ("match_icons_sheet.png", 6, 2, MATCH_ICONS)):
         for name, c in zip(names, cells(keyed(file), cols, rows)):
             if name == "crest":                                             # wide ornament, not a square icon
@@ -789,6 +719,6 @@ if not ONLY or "room" in ONLY:
     room()
 elif "logo" in ONLY:
     logo_assets()
-if not ONLY or "chests" in ONLY:
-    chests()
+if "chests" in ONLY and "room" not in ONLY:
+    sheets(only_chests=True)
 print("UI DONE")

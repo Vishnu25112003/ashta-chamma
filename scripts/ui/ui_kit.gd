@@ -512,10 +512,14 @@ static func avatar(index: int, size := 72.0, felt := Color("#7a2030"), ring_name
 		_circle = Shader.new()
 		_circle.code = """shader_type canvas_item;
 uniform vec4 bg : source_color = vec4(0.37, 0.07, 0.06, 1.0);
+varying vec4 tint;  // COLOR in fragment() already contains the picture
+void vertex() {
+	tint = COLOR;
+}
 void fragment() {
 	vec4 t = texture(TEXTURE, UV);
 	float r = length(UV - 0.5);
-	COLOR = vec4(mix(bg.rgb, t.rgb, t.a), smoothstep(0.5, 0.47, r)) * COLOR;
+	COLOR = vec4(mix(bg.rgb, t.rgb, t.a), smoothstep(0.5, 0.47, r)) * tint;
 }"""
 	var mat := ShaderMaterial.new()
 	mat.shader = _circle

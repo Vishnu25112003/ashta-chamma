@@ -51,6 +51,12 @@ func _run() -> void:
 	await ask("ravi", "friend_yes", codes["asha"])
 	list = await ask("asha", "friends")
 	eq([list["friends"].size(), list["friends"][0]["name"], list["friends"][0]["online"], list["friends"][0]["gift"]], [1, "Ravi", true, true], "friends now")
+	var ravi_id: String = player("ravi")["id"]
+	acc.of_peer.erase(11)
+	eq((await ask("asha", "friends"))["friends"][0]["online"], true, "Ravi's menu has just asked and hung up: still online")
+	acc._seen[ravi_id] -= 60
+	eq((await ask("asha", "friends"))["friends"][0]["online"], false, "gone for a minute: offline")
+	await ask("ravi", "sync")
 	eq(list["friends"][0]["frame"], 0, "a frame above their level is not shown")
 
 	eq((await ask("asha", "friend_gift", codes["ravi"])).get("ok"), true, "sends a gift")

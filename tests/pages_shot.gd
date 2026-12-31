@@ -39,19 +39,34 @@ func _initialize() -> void:
 	await _shot("p_pass")
 	h._pages["pass"].get_child(0).open_buy()
 	await _shot("p_pass_buy")
+	h.close_dialog()
+	p.data.merge({"pass_premium": p.season_of(now), "pass_paid": [0]}, true)
+	h.show_page("pass")
+	await _shot("p_pass_paid")
 	h.show_page("home")
 	await _shot("p_home")
+	print("GEMS NOTE ", "ok" if [h.gems_paid_note(20, 19, 1), h.gems_paid_note(20, 18, 0), h.gems_paid_note(20, 21, 1)] == ["You paid 2 gems and found 1 inside.", "You paid 2 gems.", ""] else "FAIL")
 	h.open_chests()
 	await _shot("p_chests")
 	h.open_daily()
 	await _shot("p_daily")
 	h.open_shop_at("Gems")
 	await _shot("p_shop_gems")
-	h.show_rewards([{"coins": 1200}, {"gems": 6}, {"item": "pawn_glass"}], 2)
-	await create_timer(1.5).timeout
+	h.show_rewards([{"coins": 1200}, {"gems": 6}, {"item": "pawn_glass"}], 2, "You got", "You paid 14 gems and found 6 inside.")
+	await create_timer(1.9).timeout
 	await _shot("p_open_1")
-	await create_timer(3.3).timeout
+	await create_timer(0.6).timeout
+	await _shot("p_open_fly")
+	for i in 9:  # tap through
+		h._dialog._tapped = true
+		await create_timer(0.3).timeout
+		if i == 2:
+			await _shot("p_open_item")
+	await create_timer(1.0).timeout
 	await _shot("p_open_2")
+	h.close_dialog()
+	await _shot("p_open_after")
+	print("PAGE BACK ", "ok" if h._pages["shop"].is_visible_in_tree() else "FAIL")
 	print("PAGES DONE")
 	quit()
 

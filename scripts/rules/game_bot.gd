@@ -28,15 +28,15 @@ static func score(g: GameState, m: Dictionary) -> float:
 			if os == seat:
 				continue
 			for oi: int in g.pawns[os]:
-				if oi != GameState.REMOVED and BoardPath.cell(os, oi) == c:
+				if oi >= 0 and BoardPath.cell(os, oi) == c:
 					v += 100.0
 		v -= _danger(g, seat, c) * 12.0
-	if from != 0 and BoardPath.is_safe(BoardPath.cell(seat, from)):
+	if from > 0 and BoardPath.is_safe(BoardPath.cell(seat, from)):
 		v -= 8.0  # leaving a safe square
 	return v
 
 
-## How many opponent pawns could land on cell c with one throw (1-4 or 8).
+## How many opponent pawns could land on cell c with one throw.
 static func _danger(g: GameState, seat: int, c: Vector2i) -> int:
 	var n := 0
 	for os in g.seats:
@@ -46,10 +46,10 @@ static func _danger(g: GameState, seat: int, c: Vector2i) -> int:
 		if target < 0:
 			continue
 		for oi: int in g.pawns[os]:
-			if oi == GameState.REMOVED or oi >= target:
+			if oi < 0 or oi >= target:
 				continue
 			var d := target - oi
-			if d <= 4 or d == 8:
+			if d <= GameRules.COWRIES or d == GameRules.ASHTA:
 				if target < BoardPath.OUTER_LEN or g.has_captured[os]:
 					n += 1
 	return n

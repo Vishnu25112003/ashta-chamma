@@ -6,11 +6,13 @@ extends RefCounted
 
 enum Phase { THROW, MOVE, GAME_OVER }
 
-const REMOVED := -1
+const OUTSIDE := -1  # waiting to come onto the start square (path index 0)
+const REMOVED := -2
 
 var seats: Array[int] = []          # seats in play, in anti-clockwise turn order
-var pawns: Array = []               # pawns[seat] = Array[int] of path indices (REMOVED when out)
+var pawns: Array = []               # pawns[seat] = Array[int] of path indices (or OUTSIDE, REMOVED)
 var has_captured: Array[bool] = [false, false, false, false]
+var has_entered: Array[bool] = [false, false, false, false]  # brought in a pawn this match
 var lives: Array[int] = []
 var is_out: Array[bool] = [false, false, false, false]
 var rank: Array[int] = [0, 0, 0, 0]  # 0 = still playing
@@ -30,7 +32,7 @@ func _init(player_seats: Array[int], rng_seed: int = -1) -> void:
 		var arr: Array[int] = []
 		if seats.has(s):
 			for p in GameRules.PAWNS_PER_PLAYER:
-				arr.append(0)
+				arr.append(OUTSIDE)
 		pawns.append(arr)
 		lives.append(GameRules.START_LIVES)
 	if rng_seed >= 0:
@@ -44,6 +46,7 @@ func _init(player_seats: Array[int], rng_seed: int = -1) -> void:
 func to_dict() -> Dictionary:
 	return {
 		"seats": seats.duplicate(), "pawns": pawns.duplicate(true), "has_captured": has_captured.duplicate(),
+		"has_entered": has_entered.duplicate(),
 		"lives": lives.duplicate(), "is_out": is_out.duplicate(), "rank": rank.duplicate(),
 		"next_rank": next_rank, "current": current, "phase": phase, "rolls": rolls.duplicate(),
 		"bonus_streak": bonus_streak, "pending_bonus": pending_bonus,
@@ -60,6 +63,7 @@ static func from_dict(d: Dictionary) -> GameState:
 		a.assign(arr)
 		g.pawns.append(a)
 	g.has_captured.assign(d["has_captured"])
+	g.has_entered.assign(d.get("has_entered", [true, true, true, true]))  # missing: a game server older than this app
 	g.lives.assign(d["lives"])
 	g.is_out.assign(d["is_out"])
 	g.rank.assign(d["rank"])
@@ -112,8 +116,15 @@ func apply_throw(ups: int) -> Dictionary:
 	return res
 
 
+## Throws that bring a pawn of this player onto the board.
+func entry_rolls(seat: int) -> Array:
+	return GameRules.ENTRY if has_entered[seat] else GameRules.FIRST_ENTRY
+
+
 func can_move(seat: int, pawn: int, roll: int) -> bool:
 	var idx: int = pawns[seat][pawn]
+	if idx == OUTSIDE:
+		return entry_rolls(seat).has(roll)
 	if idx == REMOVED or idx >= BoardPath.LAST:
 		return false
 	var to := idx + roll
@@ -142,7 +153,7 @@ func legal_moves() -> Array:
 				continue  # pawns on the same square are interchangeable
 			if can_move(current, p, r):
 				seen_idx.append(idx)
-				out.append({"pawn": p, "roll_index": ri, "roll": r, "from": idx, "to": idx + r})
+				out.append({"pawn": p, "roll_index": ri, "roll": r, "from": idx, "to": 0 if idx == OUTSIDE else idx + r})
 	return out
 
 
@@ -176,7 +187,8 @@ func move(pawn: int, roll_index: int) -> Dictionary:
 		return {"ok": false}
 	rolls.remove_at(roll_index)
 	var from: int = pawns[seat][pawn]
-	var to := from + r
+	var to := 0 if from == OUTSIDE else from + r
+	has_entered[seat] = true
 	pawns[seat][pawn] = to
 	var ev: Array = []
 	var captured: Array = []
@@ -187,8 +199,8 @@ func move(pawn: int, roll_index: int) -> Dictionary:
 				continue
 			for op in pawns[os].size():
 				var oi: int = pawns[os][op]
-				if oi != REMOVED and BoardPath.cell(os, oi) == c:
-					pawns[os][op] = 0
+				if oi >= 0 and BoardPath.cell(os, oi) == c:
+					pawns[os][op] = OUTSIDE
 					captured.append({"seat": os, "pawn": op})
 	var res := {"ok": true, "kind": "move", "seat": seat, "pawn": pawn, "from": from, "to": to,
 		"captured": captured, "home": to == BoardPath.LAST, "events": ev}

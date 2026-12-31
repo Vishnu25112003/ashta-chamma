@@ -29,12 +29,13 @@ const GOOGLE_LOGIN := "https://accounts.google.com/o/oauth2/v2/auth?response_typ
 const WAKE_SECONDS := 70.0        # a sleeping free server needs about a minute to answer
 const MAX_NAME := 16
 const CODE_CHARS := "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
-const BOT_NAMES: Array[String] = ["Ravi (CPU)", "Lakshmi (CPU)", "Arjun (CPU)", "Meena (CPU)"]
+const BOT_NAMES: Array[String] = ["Ravi", "Lakshmi", "Arjun", "Meena"]
 const BOT_AVATARS := {"Ravi": [10, 6, 0], "Lakshmi": [1, 3, 7], "Arjun": [2, 8, 4], "Meena": [11, 5, 9]}  # portraits that suit each name
 const BOT_THINK := 0.8
 const INTRO_SECONDS := 5.5         # versus screen and "X starts" before the first turn (see main.gd)
 const TIMER_GRACE := 1.5          # network + UI slack before the server's turn timer runs out
-const QUICK_MATCH_WAIT := 30.0    # then empty seats are filled with computer players
+const QUICK_MATCH_WAIT := 30.0    # then the search ends: an arena match is never played against a computer
+const NO_PLAYERS := "No players available. Please try again."
 const ALIVE_SECONDS := 1.0         # how often a playing phone and the server say "still here"
 const QUIET_SECONDS := 3.0         # nothing heard for this long: the player's turn timer waits
 const LOST_SECONDS := 8.0          # a phone that hears nothing for this long connects again
@@ -641,14 +642,10 @@ func _h_add_bot(pid: int) -> void:
 
 func _add_bot_to(room: Dictionary) -> void:
 	var used: Array = room["members"].map(func(m: Dictionary) -> String: return m["name"])
-	var bot_name := "CPU"
-	for n in BOT_NAMES:
-		if not used.has(n):
-			bot_name = n
-			break
+	var bot_name := bot_names(used)[0]  # four names, at most three other players
 	var taken: Array = room["members"].map(func(m: Dictionary) -> int: return m["avatar"])
 	var av := bot_avatar(bot_name, taken)
-	var lvl := 1 + maxi(0, room["arena"]) * 3 + rng.randi_range(0, 4)  # bots look like arena regulars
+	var lvl := 1 + rng.randi_range(0, 4)
 	room["members"].append({"peer": 0, "name": bot_name, "bot": true, "seat": -1, "level": lvl, "avatar": av})
 
 
@@ -662,9 +659,14 @@ func _h_start(pid: int) -> void:
 	_start_room(room)
 
 
+## Names for computer players that nobody at the table has.
+static func bot_names(used: Array) -> Array[String]:
+	return BOT_NAMES.filter(func(n: String) -> bool: return not used.has(n))
+
+
 ## A portrait for a computer player that suits its name and is not used yet.
 static func bot_avatar(bot_name: String, taken: Array) -> int:
-	var fits: Array = BOT_AVATARS.get(bot_name.get_slice(" ", 0), [0])
+	var fits: Array = BOT_AVATARS.get(bot_name, [0])
 	for a: int in fits:
 		if not taken.has(a):
 			return a
@@ -688,8 +690,7 @@ func _start_room(room: Dictionary) -> void:
 	var state := GameState.new(seats)
 	room["state"] = state
 	var snap := state.to_dict()
-	# An arena game against a computer is training: no fee, no prize, no win for the leaderboard.
-	room["staked"] = room["public"] and not members.any(func(m: Dictionary) -> bool: return m["bot"])
+	room["staked"] = room["public"]
 	for m: Dictionary in members:
 		if room["staked"]:
 			accounts.charge(m["account"], room["arena"])
@@ -729,9 +730,9 @@ func _tick_rooms(delta: float) -> void:
 		var state: GameState = room["state"]
 		if state == null:
 			if room["public"] and now >= room["auto_start"]:
-				while room["members"].size() < Profile.ARENA_SEATS:
-					_add_bot_to(room)
-				_start_room(room)
+				for m: Dictionary in room["members"].duplicate():
+					_to(m["peer"], "cl_message", [NO_PLAYERS])
+					_vacate(room, m)
 			continue
 		_drop_missing(room)
 		if state.phase == GameState.Phase.GAME_OVER:

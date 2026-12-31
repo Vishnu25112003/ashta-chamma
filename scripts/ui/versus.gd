@@ -2,7 +2,7 @@ class_name VersusUI
 extends Control
 ## "Player versus player" screen: who plays, the entry coins flying into the pot, a countdown and a tip.
 ## The same screen shows the search for an opponent (`leave` given): the second player is still a
-## shuffling shadow then. Portrait or wide, like the menus.
+## row of passing faces then. Portrait or wide, like the menus.
 
 signal done
 
@@ -12,11 +12,30 @@ var _count: Label
 var _left := 0.0
 var _skippable := false
 var _searching := false
-var _shuffle: TextureRect  # the unknown player's face
-var _next_face := 0.0
+var _reel: ShaderMaterial  # faces passing by while the opponent is unknown
+var _faces: Array[int] = []
+var _reel_at := 0.0
+var _reel_face := -1
+
+const FACE_SECONDS := 0.4  # each face: slides in, then rests a moment
+const REEL := """shader_type canvas_item;
+uniform sampler2D next : filter_linear_mipmap;
+uniform float shift = 0.0;
+uniform vec4 bg : source_color;
+varying vec4 tint;
+void vertex() {
+	tint = COLOR;
+}
+void fragment() {
+	vec2 uv = UV + vec2(0.0, shift);
+	vec4 now_t = texture(TEXTURE, uv);
+	vec4 next_t = texture(next, uv - vec2(0.0, 1.0));
+	vec4 t = uv.y < 1.0 ? now_t : next_t;
+	COLOR = vec4(mix(bg.rgb, t.rgb, t.a), smoothstep(0.5, 0.47, length(UV - 0.5))) * tint;
+}"""
 
 
-## players: [{name, level, avatar, color, bot, frame, country}], you first. fee 0 = a game without
+## players: [{name, level, avatar, color, frame, country}], you first. fee 0 = a game without
 ## coins; `note` then says what it is for. arena -1 = no arena.
 func _init(title: String, players: Array, arena: int, fee: int, note: String, seconds: float, skippable: bool, leave := Callable()) -> void:
 	_left = seconds
@@ -48,7 +67,8 @@ func _init(title: String, players: Array, arena: int, fee: int, note: String, se
 			var f := fighter(players[i] if i < players.size() else {}, 190 if UIKit.wide else 262, "Entry %s" % UIKit.format_coins(fee) if fee > 0 else "")
 			cards.append(f)
 			row.add_child(f)
-		_shuffle = cards[1].find_child("Unknown", true, false)
+		if _searching:
+			_start_reel(cards[1].get_node("Face").get_child(0).get_child(0), players[0]["avatar"])
 		vs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(vs)
 		row.move_child(vs, 1)
@@ -97,13 +117,7 @@ static func fighter(p: Dictionary, side: float, text := "") -> VBoxContainer:
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var face: Control
 	if p.is_empty():
-		face = Drawn.portrait(0, 0, side, Color("#2a1410"))
-		var who := UIKit.icon("profile", side * 0.62)
-		who.name = "Unknown"
-		who.modulate = Color(0.12, 0.07, 0.06)
-		who.position = Vector2.ONE * side * 0.19
-		who.size = who.custom_minimum_size
-		face.add_child(who)
+		face = Drawn.portrait(0, 0, side)
 	else:
 		face = Drawn.portrait(p["avatar"], p.get("frame", 0), side, (p["color"] as Color).darkened(0.35))
 		var star := UIKit.level_badge(p["level"], side * 0.28)
@@ -123,7 +137,7 @@ static func fighter(p: Dictionary, side: float, text := "") -> VBoxContainer:
 	v.add_child(line)
 	if p.get("country", "") != "":
 		line.add_child(Drawn.flag(p["country"], 24))
-	line.add_child(UIKit.label("..." if p.is_empty() else "Computer" if p.get("bot", false) else Profile.title_of(p["level"]), 22, UIKit.GOLD, 4))
+	line.add_child(UIKit.label("..." if p.is_empty() else Profile.title_of(p["level"]), 22, UIKit.GOLD, 4))
 	if text != "":
 		var strip := UIKit.centred(UIKit.label(text, 24, UIKit.CREAM, 4))
 		strip.add_theme_stylebox_override("normal", UIKit.box(Color("#4a0d17"), 14, UIKit.FRAME, 2, Vector4(10, 2, 10, 4)))
@@ -134,8 +148,7 @@ static func fighter(p: Dictionary, side: float, text := "") -> VBoxContainer:
 ## Three or four players: framed cards, two in a row (wide: all in one row) with VS in the middle.
 func _many(col: Control, players: Array, cards: Array[Control], vs: Control) -> void:
 	for p: Dictionary in players:
-		var foot: Control = UIKit.tag("COMPUTER", Color("#c79be8")) if p.get("bot", false) else null
-		cards.append(UIKit.player_card(Vector2(204, 262) if UIKit.wide else Vector2(284, 340), p["color"], p["avatar"], p["level"], p["name"], foot))
+		cards.append(UIKit.player_card(Vector2(204, 262) if UIKit.wide else Vector2(284, 340), p["color"], p["avatar"], p["level"], p["name"]))
 	if UIKit.wide:
 		var row := HBoxContainer.new()
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -206,6 +219,31 @@ func _ready() -> void:
 		_process(0.0)
 
 
+## The game's own faces roll through the round frame of the player who is being looked for.
+func _start_reel(face: TextureRect, mine: int) -> void:
+	for a in Profile.AVATARS:
+		if a != mine:
+			_faces.append(a)
+	_faces.shuffle()
+	var shader := Shader.new()
+	shader.code = REEL
+	_reel = ShaderMaterial.new()
+	_reel.shader = shader
+	_reel.set_shader_parameter("bg", Color("#7a2030"))
+	face.material = _reel
+	face.name = "Reel"
+
+
+func _turn_reel(delta: float) -> void:
+	_reel_at += delta / FACE_SECONDS
+	var i := int(_reel_at)
+	if i != _reel_face:
+		_reel_face = i
+		(find_child("Reel", true, false) as TextureRect).texture = UIKit.tex("avatar_%d" % _faces[i % _faces.size()])
+		_reel.set_shader_parameter("next", UIKit.tex("avatar_%d" % _faces[(i + 1) % _faces.size()]))
+	_reel.set_shader_parameter("shift", smoothstep(0.0, 1.0, minf(1.0, fmod(_reel_at, 1.0) / 0.7)))
+
+
 func search_for(seconds: float) -> void:
 	_left = seconds
 
@@ -214,10 +252,7 @@ func _process(delta: float) -> void:
 	_left -= delta
 	if _searching:
 		_count.text = "Finding a player  %d s" % maxi(0, ceili(_left))
-		_next_face -= delta
-		if _next_face <= 0.0 and _shuffle:
-			_next_face = 0.14
-			_shuffle.texture = UIKit.tex("avatar_%d" % (randi() % Profile.AVATARS))
+		_turn_reel(delta)
 		return
 	_count.text = "Match starts in %d" % maxi(1, ceili(_left))
 	if _left <= 0.0:

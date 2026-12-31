@@ -20,7 +20,7 @@ func _initialize() -> void:
 	await _shot("s_home_after_boot")
 	_check(root.get_viewport().disable_3d, "3D paused behind the menus")
 
-	for k in ["offline", "server", "lost", "not_found", "full", "error"]:
+	for k in ["offline", "server", "lost", "not_found", "full", "no_players", "error"]:
 		h.show_state(k, "", func() -> void: pass)
 		await create_timer(0.35).timeout
 		await _shot("s_state_" + k)

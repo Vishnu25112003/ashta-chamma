@@ -9,12 +9,17 @@ func _initialize() -> void:
 	root.add_child(main)
 	await create_timer(0.8).timeout
 	var ps := [{"name": "Priya", "level": 5, "avatar": 1, "host": true}, {"name": "Arjun", "level": 4, "avatar": 6},
-		{"name": "Lakshmi (CPU)", "level": 3, "avatar": 3, "bot": true}]
+		{"name": "Lakshmi", "level": 3, "avatar": 3, "bot": true}]
 	main._on_lobby({"code": "K7QM", "you_host": true, "public": false, "lan": false, "players": ps})
 	await _shot("v_lobby", 0.6)
 	main._on_lobby({"code": "ABCD", "you_host": false, "public": true, "lan": false, "arena": 0, "starts_in": 8, "players": ps.slice(0, 1)})
 	await _shot("v_lobby_quick", 0.6)
-	main.lobby_panel.visible = false
+	await _shot("v_reel_1", 0.15)
+	await _shot("v_reel_2", 0.35)
+	main._on_server_message(root.get_node("Net").NO_PLAYERS)
+	await _shot("v_no_players", 0.6)
+	print("NO PLAYERS ", "ok" if main.home.state_kind() == "no_players" and not main.lobby_panel.visible and main.search == null else "FAIL")
+	main.home.hide_state()
 	var prof: Node = root.get_node("Profile")
 	main._start_game(2, 1)
 	await _shot("v_versus_2", 2.0)
@@ -33,6 +38,11 @@ func _initialize() -> void:
 	main.state.has_captured[3] = true
 	main._layout_pawns(false)
 	await _shot("v_table", 1.6)
+	main._open_pause()
+	await _shot("v_menu", 0.5)
+	main._open_help()
+	await _shot("v_help", 0.5)
+	main._close_pause()
 	main.busy = true
 	main.time_left = 999.0
 	main._react(0, "cheer")
@@ -58,19 +68,21 @@ func _initialize() -> void:
 	main.online = false
 	main.bot_seats.clear()
 	main.state.current = 0
+	main.state.rolls.assign([1])
+	main._layout_pawns(false)
 	main._aim_camera()
 	await process_frame
 	var tap := InputEventMouseButton.new()
 	tap.button_index = MOUSE_BUTTON_LEFT
 	tap.pressed = true
-	tap.position = main.cam.unproject_position(main._cell_pos(BoardPath.cell(0, 0), 0.0))
+	tap.position = main.cam.unproject_position(main._tray_pos(0, 0))
 	tap.global_position = tap.position
 	main.get_viewport().push_input(tap, true)
 	await create_timer(1.0).timeout
-	var tapped: bool = main.state.pawns[0].max() == 2
+	var tapped: bool = main.state.pawns[0].max() == 0
 	print("TAP ", "ok" if tapped else "FAIL %s" % [main.state.pawns[0]])
 	ok = ok and tapped
-	# Ashta then 1 with every pawn at the start: both throws must be played without a tap.
+	# Ashta then 1 with every pawn outside: 1 brings a pawn in, 12 moves it, and both throws must be played without a tap.
 	while main.busy:
 		await process_frame
 	main.state = GameState.new([0, 1, 2, 3] as Array[int])
@@ -81,10 +93,10 @@ func _initialize() -> void:
 	main._after_action()
 	for i in 80:
 		await create_timer(0.1).timeout
-		if main.state.pawns[0].max() == 9:
+		if main.state.pawns[0].max() == 12:
 			break
-	print("AUTO ", "ok" if main.state.pawns[0].max() == 9 else "FAIL %s" % [main.state.pawns[0]])
-	ok = ok and main.state.pawns[0].max() == 9
+	print("AUTO ", "ok" if main.state.pawns[0].max() == 12 else "FAIL %s" % [main.state.pawns[0]])
+	ok = ok and main.state.pawns[0].max() == 12
 	print("MATCH DONE" if ok else "MATCH FAIL: versus did not lead to the table")
 	quit(0 if ok else 1)
 

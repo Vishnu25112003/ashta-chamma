@@ -56,7 +56,7 @@ var timer_bar: ProgressBar
 var banner: Label
 var menu_panel: Control
 var home: HomeUI
-var game_mode := "practice"   # practice (vs Computer / Pass & Play), friends, arena, training (arena against a computer)
+var game_mode := "practice"   # practice (vs Computer / Pass & Play), friends, arena
 var game_arena := 0
 var over_panel: Control
 var over_list: Label
@@ -92,7 +92,6 @@ var lobby_slots: VBoxContainer
 var lobby_spin := 0.0
 var lobby_deadline := -1.0
 var bot_seats: Array[int] = []  # local games: seats played by the computer
-var online_bots: Array[int] = []  # computer players in an online game, as it started
 var seat_avatar := {}  # seat -> character / avatar index
 var seat_info := {}    # online: seat -> {code, frame, country, ...} from the server
 var seat_level := {}   # seat -> level shown on the player card (online)
@@ -260,6 +259,21 @@ func _cell_pos(c: Vector2i, y := BOARD_Y) -> Vector3:
 	return Vector3(c.x - 3, y, c.y - 3)
 
 
+## Where a pawn waits outside the board: a row on the cloth's border, on its player's side.
+func _tray_pos(seat: int, slot: float) -> Vector3:
+	var out := SEAT_DIRS[seat]
+	return out * 3.92 + Vector3(out.z, 0, -out.x) * (slot - (GameRules.PAWNS_PER_PLAYER - 1) / 2.0) * 0.52 + Vector3(0, BOARD_Y, 0)
+
+
+## Has this player no pawn on the squares (all still outside or home)?
+func _none_on_board(seat: int) -> bool:
+	return not state.pawns[seat].any(func(i: int) -> bool: return i >= 0 and i < BoardPath.LAST)
+
+
+func _entry_text(seat: int) -> String:
+	return "a " + " or ".join(state.entry_rolls(seat))
+
+
 func _build_board() -> void:
 	var board := Node3D.new()
 	add_child(board)
@@ -346,6 +360,11 @@ func _build_pawns() -> void:
 	var mesh := ItemLooks.pawn_mesh(style)
 	for s in state.seats:
 		var mats := ItemLooks.pawn_materials(style, SEAT_COLORS[s])
+		var plate := StandardMaterial3D.new()  # under the pawns that wait outside
+		plate.albedo_color = SEAT_COLORS[s].darkened(0.6)
+		plate.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var mid := (GameRules.PAWNS_PER_PLAYER - 1) / 2.0
+		_box(Vector3(3.2, 0.002, 0.6) if s % 2 == 0 else Vector3(0.6, 0.002, 3.2), _tray_pos(s, mid) - Vector3(0, 0.002, 0), plate, pawns_root)
 		for p in state.pawns[s].size():
 			var mi := MeshInstance3D.new()
 			mi.mesh = mesh
@@ -365,15 +384,18 @@ func _build_cowries() -> void:
 ## Positions of every pawn, spreading pawns that share a square.
 func _pawn_targets() -> Dictionary:
 	var by_cell := {}
+	var out := {}
 	for s in state.seats:
 		for p in state.pawns[s].size():
 			if state.pawns[s][p] == GameState.REMOVED:
+				continue
+			if state.pawns[s][p] == GameState.OUTSIDE:
+				out[Vector2i(s, p)] = {"pos": _tray_pos(s, p), "scale": 1.2}
 				continue
 			var c := state.pawn_cell(s, p)
 			if not by_cell.has(c):
 				by_cell[c] = []
 			by_cell[c].append(Vector2i(s, p))
-	var out := {}
 	for c: Vector2i in by_cell:
 		var list: Array = by_cell[c]
 		var k := int(ceil(sqrt(list.size())))
@@ -489,13 +511,14 @@ func _start_game(n: int, bots := 0) -> void:
 	my_seat = -1
 	seat_names = SEAT_NAMES.duplicate()
 	bot_seats.clear()
-	for i in bots:
-		var s: int = seats[seats.size() - 1 - i]
-		bot_seats.append(s)
-		seat_names[s] = Net.BOT_NAMES[i]
 	if bots > 0:
 		var me := name_edit.text.strip_edges().left(Net.MAX_NAME)
 		seat_names[0] = me if me != "" else "You"
+	var free_names := Net.bot_names([seat_names[0]])
+	for i in bots:
+		var s: int = seats[seats.size() - 1 - i]
+		bot_seats.append(s)
+		seat_names[s] = free_names[i]
 	game_mode = "practice"
 	last_local = [n, bots]
 	seat_info.clear()
@@ -507,6 +530,9 @@ func _start_game(n: int, bots := 0) -> void:
 
 
 func _on_online_start(snapshot: Dictionary, names: Array, seat: int, infos: Array = []) -> void:
+	if game_mode == "arena" and infos.any(func(i: Dictionary) -> bool: return i.get("bot", false)):
+		_no_players()  # a game server older than this app fills the seat with a computer
+		return
 	home.hide_busy()
 	home.hide_state()
 	Net.stop_lan_search()
@@ -520,19 +546,14 @@ func _on_online_start(snapshot: Dictionary, names: Array, seat: int, infos: Arra
 	_close_lobby()
 	var snap_state := GameState.from_dict(snapshot)
 	var known := {}
-	online_bots.clear()
 	seat_level.clear()
 	seat_info.clear()
 	for s2 in infos.size():
 		if infos[s2] is Dictionary and not infos[s2].is_empty():
 			seat_info[s2] = infos[s2]
 			seat_level[s2] = int(infos[s2].get("level", 1))
-			if infos[s2].get("bot", false):
-				online_bots.append(s2)
 			if s2 != seat:
 				known[s2] = int(infos[s2].get("avatar", 0))
-	if game_mode in ["arena", "training"]:
-		game_mode = "arena" if online_bots.is_empty() else "training"
 	_assign_avatars(snap_state.seats, seat, known)
 	_begin(snap_state)
 
@@ -541,7 +562,6 @@ func _mode_title() -> String:
 	match game_mode:
 		"arena": return Profile.ARENAS[game_arena]["name"]
 		"friends": return "Play with Friends"
-		"training": return "Training"
 	return "vs Computer" if not bot_seats.is_empty() else "Pass & Play"
 
 
@@ -549,10 +569,9 @@ func _mode_title() -> String:
 func _person(s: int) -> Dictionary:
 	var mine := s == (my_seat if online else 0)
 	var info: Dictionary = seat_info.get(s, {})
-	var bot := (online_bots if online else bot_seats).has(s)
-	return {"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar.get(s, s), "color": SEAT_COLORS[s], "bot": bot,
+	return {"name": seat_names[s], "level": _seat_level(s), "avatar": seat_avatar.get(s, s), "color": SEAT_COLORS[s],
 		"frame": Profile.data["frame"] if mine else clampi(int(info.get("frame", 0)), 0, Profile.FRAMES.size() - 1),
-		"country": Profile.data["country"] if mine else str(info.get("country", "")), "code": "" if mine or bot else str(info.get("code", ""))}
+		"country": Profile.data["country"] if mine else str(info.get("country", "")), "code": "" if mine else str(info.get("code", ""))}
 
 
 func _versus_screen() -> VersusUI:
@@ -560,10 +579,8 @@ func _versus_screen() -> VersusUI:
 	if online:  # you first
 		order.erase(my_seat)
 		order.push_front(my_seat)
-	var note: String = {"friends": "Friendly game: no entry fee, full XP",
-		"training": "Nobody else is here now: train against the computer. No fee, no prize, not on the leaderboard."
-		}.get(game_mode, "Practice game: no entry fee, half XP")
-	return VersusUI.new(_mode_title(), order.map(_person), game_arena if game_mode in ["arena", "training"] else -1,
+	var note := "Friendly game: no entry fee, full XP" if game_mode == "friends" else "Practice game: no entry fee, half XP"
+	return VersusUI.new(_mode_title(), order.map(_person), game_arena if game_mode == "arena" else -1,
 		Profile.ARENAS[game_arena]["fee"] if game_mode == "arena" else 0, note, versus_seconds, not online)
 
 
@@ -727,8 +744,10 @@ func _try_pick(screen_pos: Vector2) -> void:
 	var hit := origin + dir * t
 	var c := Vector2i(roundi(hit.x + 3.0), roundi(hit.z + 3.0))
 	var fallback: Dictionary = {}
+	var out := SEAT_DIRS[state.current]
+	var outside := hit.dot(out) > 3.5 and absf(hit.dot(Vector3(out.z, 0, -out.x))) < 1.9  # the row of waiting pawns
 	for m: Dictionary in state.legal_moves():
-		if BoardPath.cell(state.current, m["from"]) != c:
+		if not outside if m["from"] == GameState.OUTSIDE else BoardPath.cell(state.current, m["from"]) != c:
 			continue
 		if m["roll_index"] == selected_roll or state.rolls[m["roll_index"]] == state.rolls[selected_roll]:
 			_do_move(m["pawn"], selected_roll)
@@ -837,18 +856,19 @@ func _play_move(res: Dictionary) -> void:
 	for i in range(res["from"] + 1, res["to"] + 1):
 		var target := _cell_pos(BoardPath.cell(seat, i), BOARD_Y)
 		var tw := create_tween()
-		tw.tween_property(node, "position", target + Vector3(0, 0.3, 0), 0.05)
-		tw.tween_property(node, "position", target, 0.05)
+		var hop := 0.15 if res["from"] == GameState.OUTSIDE else 0.05
+		tw.tween_property(node, "position", target + Vector3(0, 0.3, 0), hop)
+		tw.tween_property(node, "position", target, hop)
 		tw.tween_callback(Sfx.play.bind("step", randf_range(0.92, 1.1)))
 		await tw.finished
 	for cap: Dictionary in res["captured"]:
 		_react(cap["seat"], "sad")
 	if not res["captured"].is_empty():
 		var tw2 := create_tween().set_parallel(true)
+		var spots := _pawn_targets()
 		for cap: Dictionary in res["captured"]:
-			var cn: MeshInstance3D = pawn_nodes[Vector2i(cap["seat"], cap["pawn"])]
-			var home := _cell_pos(BoardPath.cell(cap["seat"], 0), BOARD_Y)
-			tw2.tween_property(cn, "position", home, 0.4).set_trans(Tween.TRANS_QUAD)
+			var key := Vector2i(cap["seat"], cap["pawn"])
+			tw2.tween_property(pawn_nodes[key], "position", spots[key]["pos"], 0.4).set_trans(Tween.TRANS_QUAD)
 		await tw2.finished
 	await _layout_pawns(true)
 	await _play_events(res["events"])
@@ -875,7 +895,7 @@ func _play_events(events: Array) -> void:
 				pass
 			"no_move":
 				_react(s, "shrug")
-				await _show_banner("No move for %s" % seat_names[s], Color("#cccccc"))
+				await _show_banner("%s needs %s to enter" % [seat_names[s], _entry_text(s)] if _none_on_board(s) else "No move for %s" % seat_names[s], Color("#cccccc"))
 			"cancelled":
 				_react(s, "sad")
 				Sfx.play("bad")
@@ -931,7 +951,8 @@ func _after_action() -> void:
 		auto_pawn = -1
 		_clear_marks()
 		if mine:
-			hint_label.text = "%s: throw the cowries%s" % ["Your turn" if you else who, "" if OS.has_feature("mobile") else " (Space)"]
+			hint_label.text = "%s: throw %s%s" % ["Your turn" if you else who, _entry_text(state.current) + " to enter" if _none_on_board(state.current) else "the cowries",
+				"" if OS.has_feature("mobile") else " (Space)"]
 		else:
 			hint_label.text = "Waiting for %s to throw..." % who
 		_set_throw_enabled(mine)
@@ -960,7 +981,7 @@ func _animate_cowries(seat: int, ups: int) -> void:
 		var start := hand + Vector3(randf_range(-0.15, 0.15), 0, randf_range(-0.15, 0.15))
 		# Land on this player's own pad, spread out so the shells don't overlap.
 		var ang := TAU * (i + randf_range(-0.2, 0.2)) / cowries.size()
-		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.28, 0.46) + Vector3(0, 0.085 if faces[i] else 0.075, 0)) * k
+		var land := pad + (Vector3(cos(ang), 0, sin(ang)) * randf_range(0.44, 0.52) + Vector3(0, 0.085 if faces[i] else 0.075, 0)) * k
 		var end_rot := Vector3(0.0 if faces[i] else PI, randf() * TAU, 0)
 		var start_rot := end_rot + Vector3(TAU * 3, TAU, TAU * 2)
 		cw.position = start
@@ -1004,11 +1025,17 @@ func _show_marks() -> void:
 		tm.outer_radius = 0.44
 		ring.mesh = tm
 		ring.material_override = ring_mat
-		ring.position = _cell_pos(BoardPath.cell(state.current, m["from"]), BOARD_Y + 0.02)
+		var big := 1.0
+		if m["from"] == GameState.OUTSIDE:
+			big = 0.65
+			ring.position = _tray_pos(state.current, m["pawn"]) + Vector3(0, 0.02, 0)
+		else:
+			ring.position = _cell_pos(BoardPath.cell(state.current, m["from"]), BOARD_Y + 0.02)
+		ring.scale = Vector3.ONE * big
 		marks_root.add_child(ring)
 		var pulse := ring.create_tween().set_loops()
-		pulse.tween_property(ring, "scale", Vector3.ONE * 1.12, 0.45)
-		pulse.tween_property(ring, "scale", Vector3.ONE, 0.45)
+		pulse.tween_property(ring, "scale", Vector3.ONE * 1.12 * big, 0.45)
+		pulse.tween_property(ring, "scale", Vector3.ONE * big, 0.45)
 		var dot := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
 		cyl.top_radius = 0.3
@@ -1452,7 +1479,6 @@ func _on_lobby(info: Dictionary) -> void:
 		title.text = Profile.ARENAS[ar]["name"]
 		lobby_title.text = "FINDING PLAYERS"
 		notes.append("Entry %s  ·  Prize pot %s" % [UIKit.format_coins(Profile.ARENAS[ar]["fee"]), UIKit.format_coins(Profile.prize(ar, 1))])
-		notes.append("If nobody joins, you train against the computer for free.")
 		if search == null:
 			seat_info.clear()
 			var me := {"name": Profile.display_name(), "level": Profile.data["level"], "avatar": Profile.data["avatar"], "color": SEAT_COLORS[0],
@@ -1513,6 +1539,9 @@ func _lobby_slot(p: Dictionary, i: int) -> Control:
 
 func _on_server_message(text: String) -> void:
 	awaiting = false  # a rejected action: let the player try again
+	if text == Net.NO_PLAYERS:
+		_no_players()
+		return
 	if state == null:
 		home.hide_busy()
 		status_label.text = text
@@ -1524,6 +1553,12 @@ func _on_server_message(text: String) -> void:
 		_show_banner(text, Color("#ffb38a"), 1.6)
 		if not busy:
 			_after_action()
+
+
+## The search for an opponent ended without one. Nothing was paid.
+func _no_players() -> void:
+	_leave_online()
+	home.show_state("no_players", "", _retry)
 
 
 func _leave_online() -> void:
@@ -1776,7 +1811,7 @@ func _play_again() -> void:
 	var mode := game_mode
 	var arena := game_arena
 	_leave_online()
-	if mode in ["arena", "training"]:
+	if mode == "arena":
 		home._set_arena(arena)
 		home._on_play()
 	elif mode == "practice":
@@ -1889,7 +1924,7 @@ func _earnings_row(e: Dictionary) -> Control:
 	tw2.tween_interval(0.3)
 	tw2.tween_property(xb, "value", target, 1.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	h.add_child(UIKit.label("+%d XP" % e["xp"], 26, UIKit.GOOD, 5))
-	if game_mode in ["practice", "training"]:
+	if game_mode == "practice":
 		h.add_child(UIKit.label("(practice: half XP)", 19, UIKit.MUTED, 4))
 	return p
 
@@ -2129,17 +2164,16 @@ func start_lucky_throw(result: Dictionary) -> void:
 	board_node.get_parent().visible = false
 	timer_bar.visible = false
 	chips_box.visible = false
-	hint_label.text = "Ashta (all down) wins %d coins. 2 up wins nothing." % Profile.LUCKY_COINS[8]
+	hint_label.text = "Ashta (all down) wins %d coins. 2 up wins nothing." % Profile.LUCKY_COINS[GameRules.ASHTA]
 	_set_throw_enabled(true)
 
 
 func _lucky_go() -> void:
 	_set_throw_enabled(false)
 	var ups: int = lucky_result["ups"]
-	var value := 8 if ups == 0 else ups
 	await _animate_cowries(0, ups)
 	var got: int = lucky_result["got"]
-	var what: String = {8: "ASHTA!", 4: "CHAMMA!"}.get(value, "%d up" % value)
+	var what: String = GameRules.throw_name(ups) if GameRules.is_bonus(ups) else "%d up" % ups
 	await _show_banner("%s  +%d coins" % [what, got] if got > 0 else "%s: no luck" % what, Color("#ffd35c"), 1.4)
 	bottom_bar.visible = false
 	timer_bar.visible = true
@@ -2164,7 +2198,7 @@ func apply_cosmetics() -> void:
 	for c in cowries:
 		ItemLooks.dress_cowrie(c, Profile.equipped("cowrie"))
 	ItemLooks.dress_cloth(board_node, Profile.equipped("cloth"))
-	var arena_on := state != null and game_mode in ["arena", "training"]
+	var arena_on := state != null and game_mode == "arena"
 	for p in [pad_node, foe_pad]:
 		_tint(p, "Felt", Color(Profile.ARENAS[game_arena]["felt"] if arena_on else "#8e1f1a").darkened(0.4))
 
@@ -2301,7 +2335,7 @@ func _open_pause() -> void:
 	var resume := UIKit.pill_button("Resume", "green", "", Vector2(400, 84), 32)
 	resume.pressed.connect(_close_pause)
 	v.add_child(resume)
-	var help := UIKit.pill_button("Help and rules", "blue", "", Vector2(400, 84), 28)
+	var help := UIKit.pill_button("How to play", "blue", "", Vector2(400, 84), 28)
 	help.pressed.connect(_open_help)
 	v.add_child(help)
 	var gr := HBoxContainer.new()
@@ -2330,11 +2364,18 @@ func _open_pause() -> void:
 
 ## The rules and the throws, over the match menu.
 func _open_help() -> void:
-	var v := _popup("Help")
+	var v := _popup("How to play")
 	var dim := _popup_dim(v)
 	(v.get_parent() as Control).custom_minimum_size.x = UIKit.fit(680)
-	for t: String in HomeUI.rules() + ["1, 2 or 3 shells up: move 1, 2 or 3. Chamma (all up): %d. Ashta (all down): %d. Both give another throw." % [GameRules.throw_value(4), GameRules.throw_value(0)]]:
-		v.add_child(UIKit.centred(UIKit.label(t, 21, UIKit.CREAM, 4), true))
+	var sc := ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size.y = 400 if UIKit.wide else 860
+	v.add_child(sc)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 10)
+	sc.add_child(list)
+	HomeUI.add_rules(list)
 	var ok := UIKit.pill_button("Back", "green", "", Vector2(280, 84), 30)
 	ok.pressed.connect(dim.queue_free)
 	v.add_child(ok)

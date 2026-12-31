@@ -2,13 +2,10 @@ class_name FriendsPage
 extends Control
 ## Friends: play together in a room, daily gifts, and the inbox with requests and invitations.
 
-const REFRESH_SECONDS := 20.0  # while the page is open, so that an invitation to a room shows up
-
 var home: HomeUI
 var _head: VBoxContainer
 var _body: VBoxContainer
 var _filter := ""
-var _wait := 0.0
 
 
 func _init(p_home: HomeUI) -> void:
@@ -26,16 +23,7 @@ func _init(p_home: HomeUI) -> void:
 	home._refreshers.append(refresh)
 	home.page_changed.connect(func(p: String) -> void:
 		if p == "friends":
-			_wait = 0.0)
-
-
-func _process(delta: float) -> void:
-	if not is_visible_in_tree() or home._dialog or home._busy or get_viewport().gui_get_focus_owner() is LineEdit:
-		return
-	_wait -= delta
-	if _wait <= 0.0:
-		_wait = REFRESH_SECONDS
-		home.load_friends()
+			home.poll_wait = 0.0)
 
 
 func refresh() -> void:
@@ -179,10 +167,7 @@ func _inbox(f: Dictionary) -> void:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		h.add_child(l)
 		var join := UIKit.pill_button("Join", "green", "", Vector2(180, 84), 32)
-		join.pressed.connect(func() -> void:
-			home.code_edit.text = f["invite"]["room"]
-			f.erase("invite")
-			home.main._online_go("join"))
+		join.pressed.connect(home.join_invitation)
 		h.add_child(join)
 	for c: Dictionary in f["requests"]:
 		var yes := UIKit.pill_button("Accept", "green", "", Vector2(150, 64), 25)

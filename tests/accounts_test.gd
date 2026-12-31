@@ -2,8 +2,8 @@
 # ROLE=server DATA_URL=... godot --headless --path . --script res://tests/accounts_test.gd -- --server
 # ROLE=client DATA_URL=... godot --headless --path . --script res://tests/accounts_test.gd      (prints ACCOUNTS ok / FAIL)
 # ROLE=partner ...                   (start it before the client: the real opponent, stopped by the client's end)
-# This server ends arena games at once with Asha in first place. In arena 1 it starts without waiting for
-# a second player, so that game is training against a computer.
+# This server ends arena games at once with Asha in first place. In arena 1 the search for
+# a second player ends at once, without one.
 extends SceneTree
 
 var net: Node
@@ -61,7 +61,7 @@ func _client() -> void:
 	eq((await net.account("gift"))["got"], 0, "not twice, whatever the phone says")
 	eq((await net.account("daily"))["got"], 100, "daily reward")
 	var lucky: Dictionary = await net.account("lucky")
-	eq(lucky["got"], prof.LUCKY_COINS[8 if lucky["ups"] == 0 else lucky["ups"]], "lucky throw")
+	eq(lucky["got"], prof.LUCKY_COINS[GameRules.throw_value(lucky["ups"])], "lucky throw")
 	eq(prof.data["coins"], 700 + lucky["got"], "coins add up")
 	prof.data["level"] = 3
 	eq((await net.account("buy", "pawn_glass"))["got"], 1, "buys an item")
@@ -76,11 +76,11 @@ func _client() -> void:
 	var before: int = prof.data["coins"]
 	main.start_arena(1)  # nobody else there
 	var t := Time.get_ticks_msec() + 15000
-	while not main.over_panel.visible and Time.get_ticks_msec() < t:
+	while main.home.state_kind() == "" and Time.get_ticks_msec() < t:
 		await process_frame
-	eq([main.game_mode, main.over_panel.visible, main.state != null and main.state.rank[main.my_seat] == 1], ["training", true, true], "won against a computer")
-	eq([prof.data["coins"], prof.data["online_wins"]], [before, 0], "training: no fee, no prize, no win counted")
-	main._leave_online()
+	eq([main.home.state_kind(), main.state == null, net.is_online], ["no_players", true, false], "nobody there: no match, no computer")
+	eq([prof.data["coins"], prof.data["online_wins"]], [before, 0], "and nothing paid")
+	main.home.hide_state()
 	await create_timer(1.0).timeout
 	var lists := []
 	net.game_result.connect(func(_r: Dictionary, _s: Dictionary) -> void: lists.append(prof.data["coins"]))

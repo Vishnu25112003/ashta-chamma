@@ -1,17 +1,25 @@
 class_name PassPage
 extends Control
-## Season Pass: steps in the middle, free rewards on the left, premium rewards on the right.
+## Season Pass: steps in the middle, plain free rewards on the left, framed premium rewards on the right.
 
 const HEAD := Color("#3a1466")
+const ROYAL := Color("#5a1fa0")   # premium coins and gems
+const SPECIAL := Color("#b0145a")  # premium items
+const FREE_W := 286.0
+const MID_W := 74.0
+const PAID_W := 324.0
 
 var home: HomeUI
 var _head: VBoxContainer
 var _body: VBoxContainer
 var _foot: VBoxContainer
+var _rays := ShaderMaterial.new()  # shared, one quad a card: Drawn.rays() on 15 cards is too slow on phones
 
 
 func _init(p_home: HomeUI) -> void:
 	home = p_home
+	_rays.shader = Shader.new()
+	_rays.shader.code = "shader_type canvas_item; void fragment() { vec2 p = UV - 0.5; float beam = smoothstep(0.1, 0.5, cos(atan(p.y, p.x) * 12.0)); COLOR.a *= beam * (1.0 - smoothstep(0.0, 0.5, length(p))); }"
 	set_anchors_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	_body = home._column(self, "Season Pass")
@@ -70,14 +78,26 @@ func refresh() -> void:
 	i.pressed.connect(_explain)
 	h.add_child(i)
 	var names := HBoxContainer.new()
-	names.add_theme_constant_override("separation", 0)
+	names.alignment = BoxContainer.ALIGNMENT_CENTER
+	names.add_theme_constant_override("separation", int(MID_W))
 	_head.add_child(names)
-	for e in [["Free", UIKit.RUBY], ["Premium", Color("#a8720f")]]:
-		var c := UIKit.centred(UIKit.label(e[0], 28, UIKit.CREAM, 6))
-		c.add_theme_font_override("font", UIKit.font(800))
-		c.size_flags_horizontal = SIZE_EXPAND_FILL
-		c.add_theme_stylebox_override("normal", UIKit.box(e[1], 12, UIKit.FRAME, 2, Vector4(4, 4, 4, 4)))
-		names.add_child(c)
+	var free := UIKit.centred(UIKit.label("Free", 26, UIKit.CREAM, 5))
+	free.custom_minimum_size.x = FREE_W
+	free.size_flags_vertical = SIZE_SHRINK_END
+	free.add_theme_stylebox_override("normal", UIKit.box(Color("#4a0d17"), 12, UIKit.EDGE, 2, Vector4(4, 4, 4, 4)))
+	names.add_child(free)
+	var gold := PanelContainer.new()
+	gold.custom_minimum_size = Vector2(PAID_W, 66)
+	gold.add_theme_stylebox_override("panel", UIKit.row_box(true, Vector4(12, 4, 12, 6)))
+	names.add_child(gold)
+	var g := HBoxContainer.new()
+	g.alignment = BoxContainer.ALIGNMENT_CENTER
+	g.add_theme_constant_override("separation", 10)
+	gold.add_child(g)
+	g.add_child(UIKit.icon("crown", 48))
+	g.add_child(UIKit.title("Premium", 34))
+	if not paid:
+		g.add_child(UIKit.icon("lock", 32))
 
 	for k in n:
 		_body.add_child(_step(k, step, t))
@@ -92,13 +112,13 @@ func _step(k: int, step: int, t: float) -> Control:
 	var row := HBoxContainer.new()
 	row.size_flags_horizontal = SIZE_SHRINK_CENTER
 	row.add_theme_constant_override("separation", 0)
-	row.add_child(_reward(k, false, step, t))
+	row.add_child(_free(k, step, t))
 	var mid := Control.new()  # the chain with this step's number
-	mid.custom_minimum_size = Vector2(84, 176)
+	mid.custom_minimum_size = Vector2(MID_W, 176)
 	mid.mouse_filter = MOUSE_FILTER_IGNORE
 	var rail := ColorRect.new()
 	rail.color = UIKit.FRAME if k < step else UIKit.EDGE
-	rail.position = Vector2(37, 0)
+	rail.position = Vector2(MID_W / 2 - 5, 0)
 	rail.size = Vector2(10, 176)
 	rail.mouse_filter = MOUSE_FILTER_IGNORE
 	mid.add_child(rail)
@@ -106,53 +126,100 @@ func _step(k: int, step: int, t: float) -> Control:
 	badge.add_theme_stylebox_override("panel", UIKit.box(UIKit.FRAME if k < step else Color("#4a2a18"), 10, UIKit.GOLD, 3))
 	badge.size = Vector2(52, 52)
 	badge.pivot_offset = Vector2(26, 26)
-	badge.position = Vector2(16, 62)
+	badge.position = Vector2(MID_W / 2 - 26, 62)
 	badge.rotation = PI / 4
 	badge.mouse_filter = MOUSE_FILTER_IGNORE
 	mid.add_child(badge)
 	var num := UIKit.centred(UIKit.label(str(k + 1), 28, UIKit.DARK if k < step else UIKit.CREAM, 0))
 	num.add_theme_font_override("font", UIKit.font(800))
-	num.position = Vector2(12, 60)
+	num.position = Vector2(MID_W / 2 - 30, 60)
 	num.size = Vector2(60, 56)
 	mid.add_child(num)
 	row.add_child(mid)
-	row.add_child(_reward(k, true, step, t))
+	row.add_child(_premium(k, step, t))
 	return row
 
 
-func _reward(k: int, paid: bool, step: int, t: float) -> Control:
+func _free(k: int, step: int, t: float) -> Control:
 	var p := PanelContainer.new()
-	p.custom_minimum_size = Vector2(300, 176)
-	p.add_theme_stylebox_override("panel", UIKit.box(Color("#7a4a0c") if paid else Color("#4a0d17"), 0, Color(1, 1, 1, 0.08), 1, Vector4(8, 6, 8, 6)))
+	p.custom_minimum_size = Vector2(FREE_W, 176)
+	p.add_theme_stylebox_override("panel", UIKit.box(Color("#4a0d17"), 0, Color(1, 1, 1, 0.08), 1, Vector4(6, 6, 6, 6)))
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
-	h.add_theme_constant_override("separation", 10)
+	h.add_theme_constant_override("separation", 8)
 	p.add_child(h)
-	var r: Dictionary = (Profile.PASS_PAID if paid else Profile.PASS_FREE)[k]
-	var card := UIKit.reward_card(r, Vector2(130, 148))
+	var card := UIKit.reward_card(Profile.PASS_FREE[k], Vector2(130, 148))
 	h.add_child(card)
-	var done: bool = Profile.data["pass_paid" if paid else "pass_free"].any(func(x: Variant) -> bool: return int(x) == k)
-	if done:
+	if _taken(k, false):
 		card.modulate = Color(0.55, 0.55, 0.55)
-		h.add_child(UIKit.label("Taken", 23, UIKit.GOOD, 4))
-	elif Profile.pass_ready(k, paid, t):
-		var b := UIKit.pill_button("Get", "green", "", Vector2(130, 64), 30)
+	h.add_child(_action(k, false, step, t))
+	return p
+
+
+## A gold-framed royal card with the reward large in a glow; items get their own colour and turning rays.
+func _premium(k: int, step: int, t: float) -> Control:
+	var r: Dictionary = Profile.PASS_PAID[k]
+	var special := r.has("item")
+	var look := UIKit.reward_look(r)
+	var holder := MarginContainer.new()
+	holder.custom_minimum_size = Vector2(PAID_W, 176)
+	holder.add_theme_constant_override("margin_top", 4)
+	holder.add_theme_constant_override("margin_bottom", 4)
+	var card := UIKit.framed_card(Vector2(PAID_W, 168), SPECIAL if special else ROYAL, false)
+	holder.add_child(card)
+	var glow := ColorRect.new()
+	glow.material = _rays
+	glow.color = Color(UIKit.GOLD, 0.55 if special else 0.25)
+	glow.size = Vector2(230, 230)
+	glow.position = Vector2(98, 66) - Vector2.ONE * 115
+	glow.mouse_filter = MOUSE_FILTER_IGNORE
+	card.get_node("Inner").add_child(glow)
+	var pic := UIKit.icon("coin", 104)
+	pic.texture = look[0]
+	pic.position = Vector2(53, 14)
+	pic.size = Vector2(104, 104)
+	card.add_child(pic)
+	var l := UIKit.centred(UIKit.label(look[1], 34 if look[1].length() < 8 else 25, UIKit.GOLD, 8))
+	l.add_theme_font_override("font", UIKit.font(800))
+	l.position = Vector2(14, 112)
+	l.size = Vector2(182, 46)
+	card.add_child(l)
+	var side := CenterContainer.new()
+	side.position = Vector2(186, 14)
+	side.size = Vector2(124, 140)
+	side.mouse_filter = MOUSE_FILTER_IGNORE
+	card.add_child(side)
+	side.add_child(_action(k, true, step, t))
+	if _taken(k, true):
+		pic.modulate = Color(0.6, 0.6, 0.6)
+		glow.hide()
+	return holder
+
+
+func _taken(k: int, paid: bool) -> bool:
+	return Profile.data["pass_paid" if paid else "pass_free"].any(func(x: Variant) -> bool: return int(x) == k)
+
+
+## What can be done with a reward now: "Taken", the Get button or the lock.
+func _action(k: int, paid: bool, step: int, t: float) -> Control:
+	if _taken(k, paid):
+		return UIKit.label("Taken", 23, UIKit.GOOD, 4)
+	if Profile.pass_ready(k, paid, t):
+		var b := UIKit.pill_button("Get", "green", "", Vector2(120, 64), 30)
 		b.pressed.connect(func() -> void:
 			var res := await home.act("pass", [k, paid])
 			if res.has("coins"):
 				home.show_rewards(home.split_rewards(res)))
-		h.add_child(b)
-	else:
-		var lock := UIKit.round_button("lock", 72, "wood")
-		lock.tooltip_text = "Locked"
-		lock.size_flags_vertical = SIZE_SHRINK_CENTER
-		lock.pressed.connect(func() -> void:
-			if paid and not Profile.pass_premium(t):
-				open_buy()
-			else:
-				home.toast("Reach step %d to get this" % (k + 1)))
-		h.add_child(lock)
-	return p
+		return b
+	var lock := UIKit.round_button("lock", 72, "wood")
+	lock.tooltip_text = "Locked"
+	lock.size_flags_vertical = SIZE_SHRINK_CENTER
+	lock.pressed.connect(func() -> void:
+		if paid and not Profile.pass_premium(t):
+			open_buy()
+		else:
+			home.toast("Reach step %d to get this" % (k + 1)))
+	return lock
 
 
 func _explain() -> void:

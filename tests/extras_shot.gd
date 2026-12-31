@@ -19,7 +19,7 @@ func _initialize() -> void:
 	await create_timer(1.0).timeout
 	await _shot("x_lucky_result")
 	await create_timer(2.5).timeout
-	var lucky_ok: bool = prof.data["coins"] > coins0 and not prof.lucky_ready(prof.now()) and main.home.visible
+	var lucky_ok: bool = prof.data["coins"] == coins0 + prof.LUCKY_COINS[GameRules.throw_value(main.lucky_result["ups"])] and not prof.lucky_ready(prof.now()) and main.home.visible
 	# Buy and equip items, then play: they must show on the table.
 	prof.data["level"] = 9
 	prof.data["coins"] = 20000

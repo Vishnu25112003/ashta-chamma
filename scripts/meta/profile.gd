@@ -34,7 +34,7 @@ const TASKS: Array[Dictionary] = [
 	{"id": "win", "text": "Win 1 game", "key": "task_wins", "goal": 1, "coins": 100},
 	{"id": "cut", "text": "Capture 3 pawns", "key": "task_captures", "goal": 3, "coins": 50},
 ]
-const LUCKY_COINS := {1: 25, 2: 0, 3: 100, 4: 200, 8: 500}  # by throw value; 2 up is a miss
+const LUCKY_COINS := {1: 100, 2: 0, 3: 50, 4: 75, 5: 200, 6: 300, GameRules.ASHTA: 500}  # by throw value; 2 up is a miss
 const LUCKY_AGAIN_GEMS := 5  # one more throw after a miss
 const START_GEMS := 20
 const DAILY_GEMS: Array[int] = [0, 0, 5, 0, 0, 0, 20]
@@ -342,7 +342,7 @@ func act(op: String, arg: Variant, t: float) -> Dictionary:
 			var ups := 0
 			for i in GameRules.COWRIES:
 				ups += randi() % 2
-			return {"ups": ups, "got": claim_lucky(8 if ups == 0 else ups, t)}
+			return {"ups": ups, "got": claim_lucky(GameRules.throw_value(ups), t)}
 		"task":
 			return {"got": claim_task(arg, t) if arg is String else 0}
 		"chest_open":
@@ -418,11 +418,11 @@ func add_coins(n: int) -> void:
 
 
 ## Records a finished game. mode: "arena" (fee paid, prize by rank), "friends" (full XP, no coins),
-## "practice" (vs Computer / Pass & Play: half XP), "training" (arena against a computer: the same). Returns what was earned, for the results screen.
+## "practice" (vs Computer / Pass & Play: half XP). Returns what was earned, for the results screen.
 ## The coins are only reported: the server has already paid them (accounts.gd).
 func record_game(rank: int, captures: int, mode: String, arena := 0) -> Dictionary:
 	var coins := prize(arena, rank) if mode == "arena" else 0
-	var xp := game_xp(rank, captures, mode in ["practice", "training"])
+	var xp := game_xp(rank, captures, mode == "practice")
 	var level_before: int = data["level"]
 	var xp_before: int = data["xp"]
 	data["games"] += 1
@@ -529,7 +529,7 @@ func lucky_ready(t: float) -> bool:
 	return data["lucky_day"] != day_of(t)
 
 
-## Lucky Throw: call with the throw value (1-4 or 8) once a day.
+## Lucky Throw: call with the throw value (1-6 or 12) once a day.
 func claim_lucky(value: int, t: float) -> int:
 	if not lucky_ready(t):
 		return 0

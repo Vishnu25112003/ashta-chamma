@@ -12,6 +12,7 @@ const TOP_SECONDS := 20.0     # how long a fetched leaderboard is reused
 const SAVE_TRIES := 6
 const COLUMNS := "id,token_hash,google_id,online_wins,created_at,data"
 const CARD := "id,name,avatar,level,online_wins,last_seen,frame:data->frame,country:data->>country"  # what others see
+const ONLINE_SECONDS := 50.0  # a friend counts as online this long after the last contact
 const INVITE_SECONDS := 300.0  # how long an invitation to a room is shown
 const REFER_DAYS := 7          # a player this new can still name the friend who invited them
 const REFER_MAX := 20          # friends one player is rewarded for
@@ -19,6 +20,7 @@ const REFER_MAX := 20          # friends one player is rewarded for
 var url := ""
 var key := ""
 var players := {}   # token hash -> {id, hash, wins, profile, dirty, saving}
+var _seen := {}     # player id -> seconds at the last contact; menus only connect for a moment, every 20 s
 var of_peer := {}   # peer id -> player
 var _loading := {}  # token hashes being fetched
 var _acting := {}   # peers with a request in progress
@@ -48,6 +50,7 @@ func _handle(pid: int, token: String, op: String, arg: Variant, backup: Dictiona
 	if of_peer.get(pid, p) != p:
 		return {"error": "Please restart the game"}  # one account per connection
 	of_peer[pid] = p
+	_seen[p["id"]] = Time.get_ticks_msec() / 1000.0
 	var prof: Node = p["profile"]
 	var ours: bool = backup.get("account", "") in ["", p["id"]]
 	if ours:
@@ -485,7 +488,7 @@ func _friend_list(p: Dictionary, today: int) -> Dictionary:
 			if cards.has(id):
 				var c: Dictionary = cards[id].duplicate()
 				if list == "friends":
-					c["online"] = here.has(id)
+					c["online"] = here.has(id) or Time.get_ticks_msec() / 1000.0 - _seen.get(id, -ONLINE_SECONDS) < ONLINE_SECONDS
 					c["gift"] = int(d["gift_sent"].get(id, -1)) != today
 				out[list].append(c)
 	var inv: Dictionary = _invites.get(p["id"], {})

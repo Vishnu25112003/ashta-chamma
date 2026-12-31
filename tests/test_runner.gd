@@ -6,7 +6,7 @@ var failed := 0
 
 const TESTS := [
 	"test_path_shape", "test_path_rotation", "test_safe_squares", "test_throw_values",
-	"test_simple_move_ends_turn", "test_bonus_throw_collects", "test_three_bonus_cancels",
+	"test_enter", "test_simple_move_ends_turn", "test_bonus_throw_collects", "test_three_bonus_cancels",
 	"test_capture_gate", "test_capture", "test_no_capture_on_safe", "test_exact_home",
 	"test_no_move_skips", "test_timeout_lives", "test_finish_and_game_over", "test_two_players",
 	"test_snapshot_roundtrip", "test_bot_prefers_capture", "test_bot_full_game",
@@ -32,7 +32,7 @@ func test_forced_move() -> bool:
 	var g := new_game()
 	eq(g.forced_move(), {}, "nothing to move before the throw")
 	g.apply_throw(0)
-	g.apply_throw(1)  # 8 and 1 waiting, all pawns still at the start
+	g.apply_throw(1)  # 12 and 1 waiting, all pawns still at the start
 	var a := g.forced_move()
 	eq(a.is_empty(), false, "all pawns together: moves by itself with two throws waiting")
 	g.move(a["pawn"], a["roll_index"])
@@ -40,11 +40,11 @@ func test_forced_move() -> bool:
 	var b := g.forced_move(a["pawn"])
 	eq(b["pawn"], a["pawn"], "the same pawn goes on")
 	g.move(b["pawn"], b["roll_index"])
-	eq([g.pawns[0], g.current], [[9, 0, 0, 0] as Array[int], 1], "both throws spent on one pawn")
+	eq([g.pawns[0], g.current], [[13, 0, 0, 0, 0, 0] as Array[int], 1], "both throws spent on one pawn")
 	g = new_game()
 	g.has_captured[0] = true
-	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, 30, BoardPath.LAST] as Array[int]
-	g.apply_throw(4)
+	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, 30, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST] as Array[int]
+	g.apply_throw(6)
 	g.apply_throw(2)
 	eq(g.forced_move()["pawn"], 2, "only one pawn left: moves by itself")
 	g = new_game()
@@ -123,7 +123,7 @@ func test_profile_arena_game() -> bool:
 	eq(r["coins"], 100, "prize reported")
 	eq(p.data["coins"], 500, "the server pays it, not the phone")
 	eq(r["xp"], 65, "xp for win + capture")
-	eq(fresh_profile().record_game(1, 0, "training", 0)["coins"], 0, "training wins no coins")
+	eq(fresh_profile().record_game(1, 0, "practice", 0)["coins"], 0, "practice wins no coins")
 	eq([p.data["wins"], p.data["games"], p.data["streak"]], [1, 1, 1], "stats")
 	p.record_game(4, 0, "practice")
 	eq(p.data["streak"], 0, "streak broken")
@@ -146,8 +146,8 @@ func test_profile_rewards() -> bool:
 	eq(p.claim_gift(t0), 100, "gift ready at start")
 	eq(p.claim_gift(t0 + 3600), 0, "gift waits 4 hours")
 	eq(p.gift_seconds_left(t0 + 3600), 3 * 3600, "gift timer")
-	eq(p.claim_lucky(8, t0), 500, "lucky ashta")
-	eq(p.claim_lucky(8, t0 + 10), 0, "lucky once a day")
+	eq(p.claim_lucky(12, t0), 500, "lucky ashta")
+	eq(p.claim_lucky(12, t0 + 10), 0, "lucky once a day")
 	p.data["coins"] = 0
 	eq(p.claim_rescue(t0 + 10), 100, "rescue when broke")
 	eq(p.claim_rescue(t0 + 20), 0, "rescue once a day")
@@ -214,7 +214,7 @@ func test_daily_tasks() -> bool:
 	var t: float = p.now()
 	eq(p.act("task", "play", t)["got"], 0, "nothing to claim before playing")
 	p.record_game(1, 2, "practice")
-	p.record_game(2, 5, "training")
+	p.record_game(2, 5, "friends")
 	eq(p.tasks(t).map(func(k: Dictionary) -> int: return k["done"]), [2, 1, 3], "every mode counts; progress stops at the goal")
 	var server := fresh_profile()
 	server.accept_backup(p.backup())
@@ -350,8 +350,37 @@ func has_event(res: Dictionary, type: String) -> bool:
 	return false
 
 
+## A game in which every pawn has already come onto its start square.
 func new_game(seats: Array[int] = [0, 1, 2, 3]) -> GameState:
-	return GameState.new(seats, 1)
+	var g := GameState.new(seats, 1)
+	for s in seats:
+		g.pawns[s].fill(0)
+		g.has_entered[s] = true
+	return g
+
+
+func test_enter() -> bool:
+	var g := GameState.new([0, 2] as Array[int], 1)
+	eq(g.pawns[0], [-1, -1, -1, -1, -1, -1] as Array[int], "six pawns wait outside")
+	eq(has_event(g.apply_throw(5), "no_move"), true, "a 5 does not bring in the first pawn")
+	g.apply_throw(2)
+	eq(g.current, 0, "nobody is in yet: turns pass")
+	g.apply_throw(6)
+	g.apply_throw(1)
+	eq(g.legal_moves().map(func(m: Dictionary) -> Array: return [m["from"], m["to"], m["roll"]]), [[-1, 0, 1]], "only the 1 brings a pawn in, onto the start")
+	g.move(0, 1)
+	eq(g.pawns[0][0], 0, "in")
+	g.move(0, 0)
+	eq([g.pawns[0][0], g.current], [6, 2], "and the 6 moves it on")
+	g.apply_throw(3)
+	g.apply_throw(5)
+	eq(g.legal_moves().any(func(m: Dictionary) -> bool: return m["from"] == -1), true, "later a 5 brings one in too")
+	eq(g.legal_moves().size(), 2, "or moves the pawn on the board: a choice")
+	eq(GameState.from_dict(g.to_dict()).entry_rolls(0), [1, 5], "the snapshot remembers it")
+	eq(g.entry_rolls(2), [1], "each player needs their own first 1")
+	g.pawns[0].fill(-1)
+	eq([g.can_move(0, 0, 5), g.can_move(0, 0, 1), g.can_move(0, 0, 4)], [true, true, false], "all cut: 1 or 5 again")
+	return true
 
 
 func test_path_shape() -> bool:
@@ -403,12 +432,12 @@ func test_safe_squares() -> bool:
 
 
 func test_throw_values() -> bool:
-	eq(GameRules.throw_value(0), 8, "all down = Ashta 8")
-	eq(GameRules.throw_value(4), 4, "all up = Chamma 4")
+	eq(GameRules.throw_value(0), 12, "all down = Ashta 12")
+	eq(GameRules.throw_value(6), 6, "all up = 6")
 	eq(GameRules.throw_value(2), 2, "two up = 2")
 	eq(GameRules.is_bonus(0), true, "Ashta bonus")
-	eq(GameRules.is_bonus(4), true, "Chamma bonus")
-	eq(GameRules.is_bonus(3), false, "3 no bonus")
+	eq(GameRules.is_bonus(6), true, "all up bonus")
+	eq(GameRules.is_bonus(4), false, "4 no bonus")
 	return true
 
 
@@ -429,8 +458,8 @@ func test_bonus_throw_collects() -> bool:
 	g.apply_throw(0)  # Ashta
 	eq(g.phase, GameState.Phase.THROW, "throw again after Ashta")
 	g.apply_throw(1)
-	eq(g.rolls, [8, 1] as Array[int], "both throws kept")
-	g.move(0, 0)  # spend 8
+	eq(g.rolls, [12, 1] as Array[int], "both throws kept")
+	g.move(0, 0)  # spend 12
 	eq(g.current, 0, "still my turn with a throw left")
 	g.move(1, 0)  # spend 1 on another pawn
 	eq(g.current, 1, "turn passes after spending all")
@@ -439,12 +468,12 @@ func test_bonus_throw_collects() -> bool:
 
 func test_three_bonus_cancels() -> bool:
 	var g := new_game()
-	g.apply_throw(4)
+	g.apply_throw(6)
 	g.apply_throw(0)
-	var res := g.apply_throw(4)
+	var res := g.apply_throw(6)
 	eq(has_event(res, "cancelled"), true, "third bonus cancels")
 	eq(g.current, 1, "turn passed")
-	eq(g.pawns[0], [0, 0, 0, 0] as Array[int], "nothing moved")
+	eq(g.pawns[0], [0, 0, 0, 0, 0, 0] as Array[int], "nothing moved")
 	return true
 
 
@@ -470,7 +499,7 @@ func test_capture() -> bool:
 	g.apply_throw(3)
 	var res := g.move(0, 0)
 	eq(res["captured"].size(), 1, "captured one pawn")
-	eq(g.pawns[1][0], 0, "captured pawn back to start")
+	eq(g.pawns[1][0], GameState.OUTSIDE, "captured pawn goes outside")
 	eq(g.has_captured[0], true, "gate opened")
 	eq(g.phase, GameState.Phase.THROW, "capture earns a throw")
 	eq(g.current, 0, "same player throws again")
@@ -506,7 +535,7 @@ func test_exact_home() -> bool:
 
 func test_no_move_skips() -> bool:
 	var g := new_game()
-	for p in 4:
+	for p in 6:
 		g.pawns[0][p] = 22  # gate locked, 3 can't be used
 	var res := g.apply_throw(3)
 	eq(has_event(res, "no_move"), true, "no move event")
@@ -537,9 +566,9 @@ func test_timeout_lives() -> bool:
 func test_finish_and_game_over() -> bool:
 	var g := new_game([0, 1, 2] as Array[int])
 	g.has_captured[0] = true
-	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST - 1] as Array[int]
+	g.pawns[0] = [BoardPath.LAST, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST, BoardPath.LAST - 1] as Array[int]
 	g.apply_throw(1)
-	var res := g.move(3, 0)
+	var res := g.move(5, 0)
 	eq(has_event(res, "finished"), true, "finished event")
 	eq(g.rank[0], 1, "first place")
 	eq(g.current, 1, "turn passes on")

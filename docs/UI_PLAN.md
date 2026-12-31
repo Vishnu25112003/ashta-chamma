@@ -170,3 +170,4 @@ The approved designs are `arenas`, `lobby`, `versus` and `match` in `docs/mockup
 - **Cowries.** New model with a wide toothed mouth, like the logo. `studio.webp` is what shells and metal reflect.
 - **Opponents' mat.** In portrait, opponents throw on `foe_pad` above the board; people on this phone throw at the bottom. The wide layout keeps one mat.
 - **Credits.** `rarity_sheet.png` in `art/source/chatgpt/` was generated with ChatGPT for this game.
+- **Chests.** `chests_sheet.png` in `art/source/chatgpt/` was generated with ChatGPT for this game (2026-12-31); `build_ui.py -- <project> chests` cuts it into `icon_chest_*.png`.

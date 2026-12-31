@@ -13,8 +13,12 @@ Build from that section; anything under "Open" still needs an answer.
 - **Leaderboard:** worldwide, ranked by online (arena) wins, all time.
 - **Free coins:** today's amounts stay.
 - **Arenas:** 2 players, the winner takes both entry fees (2026-12-30). A 4-player match took 30 to 40 minutes, 2 players about 12.
-- **Computer opponents online are training only** (2026-12-30): if nobody joins an arena within 30 s, the computer plays,
-  is shown as COMPUTER, and there is no entry fee, no prize and no win for the leaderboard. Half XP.
+- **House rules** (2026-12-31, the owner's): 6 pawns, 6 shells thrown by plain chance (1 to 6 up; all down = Ashta, 12).
+  All up and all down give another throw. Pawns start outside; a player's first pawn of the match needs a 1, every later
+  one (cut pawns too) a 1 or a 5. A cut pawn goes outside. Without a cut nobody passes the last outer square.
+  Simulated matches take about a third longer than with 4 pawns and 4 shells.
+- **No computer opponents in arenas** (2026-12-31): if nobody joins within 30 s, the search ends with
+  "No players available", nothing is paid, and the player can try again.
 - **Leaderboard counts wins against real players only.** If a real opponent leaves mid-match, the match still counts.
 - **Daily tasks** (2026-12-30), every mode counts, new at midnight in India: play 2 games (50), win 1 (100),
   capture 3 pawns (50). The phone reports the progress, the server pays each task once a day.
